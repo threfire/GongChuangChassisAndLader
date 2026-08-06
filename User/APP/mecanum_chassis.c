@@ -13,6 +13,7 @@
 #define MECANUM_VEL_KI_WZ 0.0f
 #define MECANUM_VEL_KD_WZ 100.0f
 #define MECANUM_WZ_OUTPUT_SIGN -1.0f
+#define MECANUM_WZ_LOOP_ENABLE 0U
 #define ODOMETER_FRAME_LEN 28U
 
 mecanum_context_t mecanum_ctx;
@@ -73,7 +74,7 @@ void mecanum_odometer_rx(const uint8_t *data, uint16_t len)
         uint16_t rx=(uint16_t)data[i+26U]|((uint16_t)data[i+27U]<<8); if(rx!=crc16(&data[i],26U)) continue;
         float x=read_float(&data[i+2U]), y=read_float(&data[i+6U]), yaw=read_float(&data[i+10U]);
         float gyro_dps=read_float(&data[i+14U]);
-        float body_vx=read_float(&data[i+18U])*0.001f;
+        float body_vx=-read_float(&data[i+18U])*0.001f;
         float body_vy=read_float(&data[i+22U])*0.001f;
         float a=yaw*0.01745329252f, c=cosf(a), sn=sinf(a);
         float vx=body_vx*c-body_vy*sn, vy=body_vx*sn+body_vy*c;
@@ -131,6 +132,7 @@ void mecanum_update(float dt_s)
     mecanum_velocity_pid_ctx.output_ma[1] = velocity_pid(mecanum_velocity_pid_ctx.error[1], &mecanum_velocity_pid_ctx.integral[1], &mecanum_velocity_pid_ctx.prev_error[1], dt_s, MECANUM_VEL_KP_XY, MECANUM_VEL_KI_XY, MECANUM_VEL_KD_XY);
     mecanum_velocity_pid_ctx.output_ma[2] = velocity_pid(mecanum_velocity_pid_ctx.error[2], &mecanum_velocity_pid_ctx.integral[2], &mecanum_velocity_pid_ctx.prev_error[2], dt_s, MECANUM_VEL_KP_WZ, MECANUM_VEL_KI_WZ, MECANUM_VEL_KD_WZ);
     mecanum_velocity_pid_ctx.output_ma[2] *= MECANUM_WZ_OUTPUT_SIGN;
+    if (MECANUM_WZ_LOOP_ENABLE == 0U) mecanum_velocity_pid_ctx.output_ma[2] = 0.0f;
     mecanum_velocity_pid_ctx.wheel_output_ma[0] = mecanum_velocity_pid_ctx.output_ma[0] - mecanum_velocity_pid_ctx.output_ma[1] + k * mecanum_velocity_pid_ctx.output_ma[2];
     mecanum_velocity_pid_ctx.wheel_output_ma[1] = mecanum_velocity_pid_ctx.output_ma[0] + mecanum_velocity_pid_ctx.output_ma[1] - k * mecanum_velocity_pid_ctx.output_ma[2];
     mecanum_velocity_pid_ctx.wheel_output_ma[2] = mecanum_velocity_pid_ctx.output_ma[0] - mecanum_velocity_pid_ctx.output_ma[1] - k * mecanum_velocity_pid_ctx.output_ma[2];
