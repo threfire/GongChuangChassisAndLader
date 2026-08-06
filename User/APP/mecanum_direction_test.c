@@ -4,8 +4,8 @@
 
 #define TEST_ODOM_INIT_WAIT_MS 11000U
 #define TEST_MOVE_TIME_MS 2000U
-#define TEST_STOP_TIME_MS 1000U
-#define TEST_TRANSLATION_TORQUE_MA 300.0f
+#define TEST_STOP_TIME_MS 2000U
+#define TEST_TRANSLATION_TORQUE_MA 200.0f
 
 mecanum_test_context_t mecanum_test_ctx;
 
