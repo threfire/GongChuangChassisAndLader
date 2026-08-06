@@ -5,7 +5,7 @@
 #include <string.h>
 
 #define MECANUM_HALF_SUM_M 0.25f
-#define MECANUM_TORQUE_MA 200U
+#define MECANUM_TORQUE_MA 250U
 #define MECANUM_TORQUE_RAMP_MA_S 1000U
 #define ODOMETER_FRAME_LEN 28U
 

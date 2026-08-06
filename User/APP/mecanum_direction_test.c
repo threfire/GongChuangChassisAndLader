@@ -1,37 +1,93 @@
 #include "mecanum_direction_test.h"
 #include "mecanum_chassis.h"
+#include <math.h>
 
-#define TEST_LINEAR_SPEED_MPS 0.15f
-#define TEST_ANGULAR_SPEED_RAD_S 0.50f
 #define TEST_START_DELAY_MS 1500U
-#define TEST_MOVE_TIME_MS 5000U
-#define TEST_STOP_TIME_MS 2000U
+#define TEST_SETTLE_TIME_MS 500U
+#define TEST_POSITION_TOLERANCE_MM 10.0f
+#define TEST_ANGLE_TOLERANCE_DEG 2.0f
+#define TEST_LINEAR_LIMIT_MPS 0.15f
+#define TEST_ANGULAR_LIMIT_RAD_S 0.40f
+#define TEST_POSITION_KP 0.8f
+#define TEST_ANGLE_KP 1.5f
 
 mecanum_test_context_t mecanum_test_ctx;
 
-static void mecanum_test_set_command(mecanum_test_step_e step)
+static float clampf_test(float value, float limit)
 {
-    switch (step) {
+    if (value > limit) return limit;
+    if (value < -limit) return -limit;
+    return value;
+}
+
+static float angle_error_deg(float target, float current)
+{
+    float error = target - current;
+    while (error > 180.0f) error -= 360.0f;
+    while (error < -180.0f) error += 360.0f;
+    return error;
+}
+
+static void test_set_target(void)
+{
+    float yaw = mecanum_ctx.odometer_yaw_deg * 0.01745329252f;
+    float dx = (mecanum_test_ctx.target_x_mm - mecanum_ctx.odometer_x_mm) * 0.001f;
+    float dy = (mecanum_test_ctx.target_y_mm - mecanum_ctx.odometer_y_mm) * 0.001f;
+    float forward = -(dx * cosf(yaw) + dy * sinf(yaw));
+    float right = -dx * sinf(yaw) + dy * cosf(yaw);
+    float yaw_error = angle_error_deg(mecanum_test_ctx.target_yaw_deg,
+                                      mecanum_ctx.odometer_yaw_deg) * 0.01745329252f;
+
+    if (mecanum_test_ctx.step <= MECANUM_TEST_LEFT)
+    {
+        mecanum_set_target(clampf_test(TEST_POSITION_KP * forward, TEST_LINEAR_LIMIT_MPS),
+                           clampf_test(TEST_POSITION_KP * right, TEST_LINEAR_LIMIT_MPS), 0.0f);
+    }
+    else
+    {
+        mecanum_set_target(0.0f, 0.0f,
+                           clampf_test(TEST_ANGLE_KP * yaw_error, TEST_ANGULAR_LIMIT_RAD_S));
+    }
+}
+
+static uint8_t test_reached(void)
+{
+    float dx = mecanum_test_ctx.target_x_mm - mecanum_ctx.odometer_x_mm;
+    float dy = mecanum_test_ctx.target_y_mm - mecanum_ctx.odometer_y_mm;
+    float yaw_error = angle_error_deg(mecanum_test_ctx.target_yaw_deg,
+                                      mecanum_ctx.odometer_yaw_deg);
+
+    if (mecanum_test_ctx.step <= MECANUM_TEST_LEFT)
+        return (fabsf(dx) <= TEST_POSITION_TOLERANCE_MM && fabsf(dy) <= TEST_POSITION_TOLERANCE_MM);
+    return fabsf(yaw_error) <= TEST_ANGLE_TOLERANCE_DEG;
+}
+
+static void test_next_step(void)
+{
+    mecanum_test_ctx.step = (mecanum_test_step_e)(mecanum_test_ctx.step + 1U);
+    switch (mecanum_test_ctx.step)
+    {
         case MECANUM_TEST_FORWARD:
-            mecanum_set_target(TEST_LINEAR_SPEED_MPS, 0.0f, 0.0f);
-            break;
-        case MECANUM_TEST_BACKWARD:
-            mecanum_set_target(-TEST_LINEAR_SPEED_MPS, 0.0f, 0.0f);
+            mecanum_test_ctx.target_x_mm = mecanum_test_ctx.origin_x_mm - 500.0f;
+            mecanum_test_ctx.target_y_mm = mecanum_test_ctx.origin_y_mm;
             break;
         case MECANUM_TEST_RIGHT:
-            mecanum_set_target(0.0f, TEST_LINEAR_SPEED_MPS, 0.0f);
+            mecanum_test_ctx.target_y_mm = mecanum_test_ctx.origin_y_mm + 500.0f;
+            break;
+        case MECANUM_TEST_BACKWARD:
+            mecanum_test_ctx.target_x_mm = mecanum_test_ctx.origin_x_mm;
             break;
         case MECANUM_TEST_LEFT:
-            mecanum_set_target(0.0f, -TEST_LINEAR_SPEED_MPS, 0.0f);
-            break;
-        case MECANUM_TEST_ROTATE_POSITIVE:
-            mecanum_set_target(0.0f, 0.0f, TEST_ANGULAR_SPEED_RAD_S);
+            mecanum_test_ctx.target_y_mm = mecanum_test_ctx.origin_y_mm;
             break;
         case MECANUM_TEST_ROTATE_NEGATIVE:
-            mecanum_set_target(0.0f, 0.0f, -TEST_ANGULAR_SPEED_RAD_S);
+            mecanum_test_ctx.target_yaw_deg = -180.0f;
+            break;
+        case MECANUM_TEST_ROTATE_ZERO:
+            mecanum_test_ctx.target_yaw_deg = 0.0f;
             break;
         default:
-            mecanum_set_target(0.0f, 0.0f, 0.0f);
+            mecanum_test_ctx.running = 0U;
             break;
     }
 }
@@ -41,40 +97,37 @@ void mecanum_direction_test_init(void)
     mecanum_test_ctx.step = MECANUM_TEST_WAIT;
     mecanum_test_ctx.step_start_tick = HAL_GetTick();
     mecanum_test_ctx.running = MECANUM_DIRECTION_TEST_ENABLE;
+    mecanum_test_ctx.origin_captured = 0U;
     mecanum_set_target(0.0f, 0.0f, 0.0f);
 }
 
 void mecanum_direction_test_update(void)
 {
-    static uint8_t stopping;
     uint32_t elapsed;
 
-    if (mecanum_test_ctx.running == 0U) return;
+    if (mecanum_test_ctx.running == 0U || mecanum_ctx.odometer_valid == 0U) return;
+    if (mecanum_test_ctx.origin_captured == 0U)
+    {
+        mecanum_test_ctx.origin_x_mm = mecanum_ctx.odometer_x_mm;
+        mecanum_test_ctx.origin_y_mm = mecanum_ctx.odometer_y_mm;
+        mecanum_test_ctx.origin_yaw_deg = mecanum_ctx.odometer_yaw_deg;
+        mecanum_test_ctx.origin_captured = 1U;
+    }
+
     elapsed = HAL_GetTick() - mecanum_test_ctx.step_start_tick;
-
-    if (mecanum_test_ctx.step == MECANUM_TEST_WAIT) {
+    if (mecanum_test_ctx.step == MECANUM_TEST_WAIT)
+    {
         if (elapsed < TEST_START_DELAY_MS) return;
-        mecanum_test_ctx.step = MECANUM_TEST_FORWARD;
+        test_next_step();
         mecanum_test_ctx.step_start_tick = HAL_GetTick();
-        mecanum_test_set_command(mecanum_test_ctx.step);
-        return;
     }
 
-    if (stopping != 0U) {
-        if (elapsed < TEST_STOP_TIME_MS) return;
-        stopping = 0U;
-        mecanum_test_ctx.step = (mecanum_test_step_e)(mecanum_test_ctx.step + 1);
-        mecanum_test_ctx.step_start_tick = HAL_GetTick();
-        if (mecanum_test_ctx.step == MECANUM_TEST_FINISHED) {
-            mecanum_test_ctx.running = 0U;
-        }
-        mecanum_test_set_command(mecanum_test_ctx.step);
-        return;
-    }
-
-    if (elapsed >= TEST_MOVE_TIME_MS) {
+    if (test_reached())
+    {
         mecanum_set_target(0.0f, 0.0f, 0.0f);
+        if (elapsed < TEST_SETTLE_TIME_MS) return;
+        test_next_step();
         mecanum_test_ctx.step_start_tick = HAL_GetTick();
-        stopping = 1U;
     }
+    test_set_target();
 }

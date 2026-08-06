@@ -5,20 +5,29 @@
 
 #define MECANUM_DIRECTION_TEST_ENABLE 1U
 
-typedef enum {
+typedef enum
+{
     MECANUM_TEST_WAIT = 0,
     MECANUM_TEST_FORWARD,
-    MECANUM_TEST_BACKWARD,
     MECANUM_TEST_RIGHT,
+    MECANUM_TEST_BACKWARD,
     MECANUM_TEST_LEFT,
-    MECANUM_TEST_ROTATE_POSITIVE,
     MECANUM_TEST_ROTATE_NEGATIVE,
+    MECANUM_TEST_ROTATE_ZERO,
     MECANUM_TEST_FINISHED
 } mecanum_test_step_e;
 
-typedef struct {
+typedef struct
+{
     mecanum_test_step_e step;
     uint32_t step_start_tick;
+    float origin_x_mm;
+    float origin_y_mm;
+    float origin_yaw_deg;
+    float target_x_mm;
+    float target_y_mm;
+    float target_yaw_deg;
+    uint8_t origin_captured;
     uint8_t running;
 } mecanum_test_context_t;
 
