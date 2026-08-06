@@ -32,6 +32,8 @@ typedef struct {
     float odometer_vy_body_mps;
     float last_velocity[3];
     float acceleration[3];
+    float velocity_integral[3];
+    float velocity_prev_error[3];
     uint32_t last_odometer_tick;
     uint8_t odometer_valid;
     uint8_t feedback_initialized;
