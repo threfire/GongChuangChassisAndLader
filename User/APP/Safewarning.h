@@ -13,6 +13,22 @@ typedef enum {
     BEEP_SUCCESS           // 成功提示音
 } BeepType_t;
 
+typedef struct {
+    BeepType_t current_type;
+    uint16_t step;
+    uint16_t counter;
+    uint8_t is_playing;
+    uint16_t frequency;
+    uint16_t duration;
+} Beep_State_t;
+
+typedef struct {
+    uint16_t freq;
+    uint16_t duration;
+} Note_t;
+
+extern Beep_State_t beep_state;
+
 // 初始化蜂鸣器
 void Beep_Init(void);
 

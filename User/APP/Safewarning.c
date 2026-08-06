@@ -23,30 +23,13 @@ void beep_test(void)
 	TIM12->CCR2 = 1800;
 }
 
-// 闊崇棰戠巼瀹氫箟锛堝崟浣嶏細Hz锛? 璋冩暣涓烘帴杩?kHz鐨勯娈?
-#define NOTE_1K 1000
-#define NOTE_2K 2000
-#define NOTE_3K 3000
-#define NOTE_4K 4000  // 铚傞福鍣ㄨ皭鎸鐜?
-#define NOTE_5K 5000  // 鍙€夛紝浣嗘敞鎰忓畾鏃跺櫒鑳藉姏瓒冲
+#define NOTE_1K 1000U
+#define NOTE_2K 2000U
+#define NOTE_3K 3000U
+#define NOTE_4K 4000U
+#define NOTE_5K 5000U
 
-// 铚傞福鍣ㄧ姸鎬佺粨鏋勪綋
-typedef struct {
-    BeepType_t current_type;      // 褰撳墠鎾斁鐨勬彁绀洪煶绫诲瀷
-    uint16_t step;                 // 褰撳墠姝ラ
-    uint16_t counter;              // 璁℃椂璁℃暟鍣?
-    uint8_t is_playing;            // 鏄惁姝ｅ湪鎾斁
-    uint16_t frequency;            // 褰撳墠棰戠巼
-    uint16_t duration;             // 褰撳墠闊崇鎸佺画鏃堕棿
-} Beep_State_t;
-
-static Beep_State_t beep_state = {BEEP_POWER_ON, 0U, 0U, 0U, 0U, 0U};
-
-// 鎻愮ず闊抽煶鏁堝簭鍒楀畾涔?
-typedef struct {
-    uint16_t freq;      // 棰戠巼锛圚z锛夛紝0琛ㄧず闈欓煶
-    uint16_t duration;  // 鎸佺画鏃堕棿锛坢s锛?
-} Note_t;
+Beep_State_t beep_state = {BEEP_POWER_ON, 0U, 0U, 0U, 0U, 0U};
 
 // 寮€鏈烘彁绀洪煶锛氫粠1kHz鍒?kHz鐨勭粏鑷撮煶闃?
 static const Note_t power_on_melody[] = {

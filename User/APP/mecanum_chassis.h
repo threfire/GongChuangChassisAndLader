@@ -6,6 +6,31 @@
 #define ROBOT_TASK_PERIOD_MS 10U
 #define ROBOT_TASK_PERIOD_S 0.01f
 
+#define MECANUM_WHEEL_COUNT 4U
+
+typedef struct {
+    float target_mps;
+    float integral;
+    float prev_error_rpm;
+    float speed_rpm;
+    float position_deg;
+    float prev_position_deg;
+} mecanum_wheel_state_t;
+
+typedef struct {
+    mecanum_wheel_state_t wheel[MECANUM_WHEEL_COUNT];
+    float target_vx_mps;
+    float target_vy_mps;
+    float target_wz_rad_s;
+    float last_velocity[3];
+    float acceleration[3];
+    uint32_t last_odometer_tick;
+    uint8_t odometer_valid;
+    uint8_t feedback_initialized;
+} mecanum_context_t;
+
+extern mecanum_context_t mecanum_ctx;
+
 void mecanum_init(void);
 /* 车体系：vx 向前、vy 向右、wz 与里程计 yaw 正方向一致。 */
 void mecanum_set_target(float vx_mps, float vy_mps, float wz_rad_s);
