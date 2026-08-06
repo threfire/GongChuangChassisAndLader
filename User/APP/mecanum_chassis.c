@@ -5,7 +5,7 @@
 #include <string.h>
 
 #define MECANUM_HALF_SUM_M 0.25f
-#define MECANUM_TORQUE_RAMP_MA_S 65535U
+#define MECANUM_TORQUE_RAMP_MA_S 10000U
 #define MECANUM_VEL_KP_XY 2500.0f
 #define MECANUM_VEL_KI_XY 200.0f
 #define MECANUM_VEL_KD_XY 10.0f
@@ -47,6 +47,11 @@ void mecanum_set_output_enabled(uint8_t enabled)
         mecanum_set_target(0.0f, 0.0f, 0.0f);
         memset(&mecanum_velocity_pid_ctx, 0, sizeof(mecanum_velocity_pid_ctx));
     }
+}
+void mecanum_motor_torque_test(uint8_t id, uint8_t sign, uint16_t torque_ma)
+{
+    if (id >= 1U && id <= 4U)
+        USER_ZDT_X42_V2_Torque_Control(&hfdcan1, id, sign, MECANUM_TORQUE_RAMP_MA_S, torque_ma, 0U);
 }
 
 void mecanum_odometer_rx(const uint8_t *data, uint16_t len)

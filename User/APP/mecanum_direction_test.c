@@ -1,13 +1,11 @@
 #include "mecanum_direction_test.h"
 #include "mecanum_chassis.h"
 #include "Safewarning.h"
-#include <math.h>
 
 #define TEST_ODOM_INIT_WAIT_MS 11000U
-#define TEST_ANGLE_TOLERANCE_DEG 1.0f
-#define TEST_ROTATE_TIMEOUT_MS 5000U
-#define TEST_ANGLE_KP 1.0f
-#define TEST_ANGULAR_LIMIT_RAD_S 0.4f
+#define TEST_MOTOR_RUN_MS 2000U
+#define TEST_MOTOR_STOP_MS 1000U
+#define TEST_MOTOR_TORQUE_MA 300U
 
 mecanum_test_context_t mecanum_test_ctx;
 
@@ -32,35 +30,28 @@ static void test_send_odom_zero(void)
     (void)HAL_UART_Transmit(&huart7, frame, sizeof(frame), 20U);
 }
 
-static float angle_error(float target, float current)
+static uint8_t test_motor_id(void)
 {
-    float error = target - current;
-    while (error > 180.0f) error -= 360.0f;
-    while (error < -180.0f) error += 360.0f;
-    return error;
+    return (uint8_t)(mecanum_test_ctx.step - MECANUM_TEST_MOTOR_1 + 1U);
 }
 
 void mecanum_direction_test_init(void)
 {
     mecanum_test_ctx.step = MECANUM_TEST_WAIT;
     mecanum_test_ctx.step_start_tick = HAL_GetTick();
-    mecanum_test_ctx.target_yaw_deg = -180.0f;
     mecanum_test_ctx.odom_reset_sent = 0U;
     mecanum_test_ctx.running = MECANUM_DIRECTION_TEST_ENABLE;
     ws2812_set_odom_wait(1U);
     mecanum_set_output_enabled(0U);
-    mecanum_set_target(0.0f, 0.0f, 0.0f);
 }
 
 void mecanum_direction_test_update(void)
 {
     uint32_t elapsed;
-    float yaw_error;
-    float wz;
+    uint8_t id;
 
     if (mecanum_test_ctx.running == 0U) return;
     elapsed = HAL_GetTick() - mecanum_test_ctx.step_start_tick;
-
     if (mecanum_test_ctx.step == MECANUM_TEST_WAIT)
     {
         if (mecanum_test_ctx.odom_reset_sent == 0U)
@@ -72,30 +63,28 @@ void mecanum_direction_test_update(void)
             return;
         }
         if (mecanum_ctx.odometer_valid == 0U) return;
-        mecanum_test_ctx.step = MECANUM_TEST_ROTATE_NEGATIVE;
+        mecanum_test_ctx.step = MECANUM_TEST_MOTOR_1;
         mecanum_test_ctx.step_start_tick = HAL_GetTick();
         ws2812_set_odom_wait(0U);
         mecanum_set_output_enabled(1U);
         return;
     }
 
-    yaw_error = angle_error(mecanum_test_ctx.target_yaw_deg, mecanum_ctx.odometer_yaw_deg);
-    if ((HAL_GetTick() - mecanum_test_ctx.step_start_tick) >= TEST_ROTATE_TIMEOUT_MS)
+    if (mecanum_test_ctx.step >= MECANUM_TEST_MOTOR_1 && mecanum_test_ctx.step <= MECANUM_TEST_MOTOR_4)
     {
-        mecanum_set_output_enabled(0U);
-        mecanum_test_ctx.step = MECANUM_TEST_FINISHED;
-        mecanum_test_ctx.running = 0U;
+        id = test_motor_id();
+        if (elapsed < TEST_MOTOR_RUN_MS)
+        {
+            mecanum_motor_torque_test(id, 0U, TEST_MOTOR_TORQUE_MA);
+            return;
+        }
+        mecanum_motor_torque_test(id, 0U, 0U);
+        if (elapsed < (TEST_MOTOR_RUN_MS + TEST_MOTOR_STOP_MS)) return;
+        mecanum_test_ctx.step = (mecanum_test_step_e)(mecanum_test_ctx.step + 1U);
+        mecanum_test_ctx.step_start_tick = HAL_GetTick();
         return;
     }
-    if (fabsf(yaw_error) <= TEST_ANGLE_TOLERANCE_DEG)
-    {
-        mecanum_set_output_enabled(0U);
-        mecanum_test_ctx.step = MECANUM_TEST_FINISHED;
-        mecanum_test_ctx.running = 0U;
-        return;
-    }
-    wz = yaw_error * 0.01745329252f * TEST_ANGLE_KP;
-    if (wz > TEST_ANGULAR_LIMIT_RAD_S) wz = TEST_ANGULAR_LIMIT_RAD_S;
-    if (wz < -TEST_ANGULAR_LIMIT_RAD_S) wz = -TEST_ANGULAR_LIMIT_RAD_S;
-    mecanum_set_target(0.0f, 0.0f, wz);
+    mecanum_set_output_enabled(0U);
+    mecanum_test_ctx.step = MECANUM_TEST_FINISHED;
+    mecanum_test_ctx.running = 0U;
 }
