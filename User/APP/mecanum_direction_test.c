@@ -4,8 +4,8 @@
 #define TEST_LINEAR_SPEED_MPS 0.15f
 #define TEST_ANGULAR_SPEED_RAD_S 0.50f
 #define TEST_START_DELAY_MS 1500U
-#define TEST_MOVE_TIME_MS 1500U
-#define TEST_STOP_TIME_MS 700U
+#define TEST_MOVE_TIME_MS 5000U
+#define TEST_STOP_TIME_MS 2000U
 
 mecanum_test_context_t mecanum_test_ctx;
 
