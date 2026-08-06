@@ -27,6 +27,7 @@
 /* USER CODE BEGIN Includes */
 #include "bsp_fdcan.h"
 #include "mecanum_chassis.h"
+#include "mecanum_direction_test.h"
 #include "Safewarning.h"
 /* USER CODE END Includes */
 
@@ -138,6 +139,7 @@ void Robot_TASK(void const * argument)
 {
   /* USER CODE BEGIN Robot_TASK */
 	mecanum_init();
+	mecanum_direction_test_init();
 	static TickType_t xLastWakeTime = 0;
     const TickType_t xPeriod = pdMS_TO_TICKS(ROBOT_TASK_PERIOD_MS);  // ÿ 10ms ִ��һ�Σ�100Hz
 
@@ -145,6 +147,7 @@ void Robot_TASK(void const * argument)
   for(;;)
   {
 
+	mecanum_direction_test_update();
 	mecanum_update(ROBOT_TASK_PERIOD_S);
     // ��֤���������ȶ�
     vTaskDelayUntil(&xLastWakeTime, xPeriod);
