@@ -71,8 +71,8 @@ void mecanum_direction_test_update(void)
         mecanum_test_ctx.step = MECANUM_TEST_FORWARD;
         mecanum_test_ctx.step_start_tick = HAL_GetTick();
         ws2812_set_odom_wait(0U);
-        mecanum_set_output_enabled(1U);
         test_set_motion();
+        mecanum_set_output_enabled(1U);
         return;
     }
     if (elapsed < TEST_MOVE_TIME_MS)

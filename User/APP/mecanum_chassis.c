@@ -43,6 +43,13 @@ void mecanum_set_target(float vx_mps, float vy_mps, float wz_rad_s) { mecanum_ct
 void mecanum_set_output_enabled(uint8_t enabled)
 {
     mecanum_ctx.output_enabled = enabled;
+    if (enabled != 0U)
+    {
+        mecanum_velocity_pid_ctx.prev_error[0] = mecanum_ctx.target_vx_mps - mecanum_ctx.odometer_vx_body_mps;
+        mecanum_velocity_pid_ctx.prev_error[1] = mecanum_ctx.target_vy_mps - mecanum_ctx.odometer_vy_body_mps;
+        mecanum_velocity_pid_ctx.prev_error[2] = mecanum_ctx.target_wz_rad_s - mecanum_ctx.odometer_gyro_dps * 0.01745329252f;
+        return;
+    }
     if (enabled == 0U)
     {
         mecanum_set_target(0.0f, 0.0f, 0.0f);
