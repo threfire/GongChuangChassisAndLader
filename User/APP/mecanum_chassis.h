@@ -35,6 +35,7 @@ typedef struct {
     uint32_t last_odometer_tick;
     uint8_t odometer_valid;
     uint8_t feedback_initialized;
+    uint8_t output_enabled;
 } mecanum_context_t;
 
 typedef struct {
@@ -53,6 +54,7 @@ extern mecanum_velocity_pid_context_t mecanum_velocity_pid_ctx;
 void mecanum_init(void);
 /* 车体系：vx 向前、vy 向右、wz 与里程计 yaw 正方向一致。 */
 void mecanum_set_target(float vx_mps, float vy_mps, float wz_rad_s);
+void mecanum_set_output_enabled(uint8_t enabled);
 void mecanum_update(float dt_s);
 void mecanum_odometer_rx(const uint8_t *data, uint16_t len);
 void mecanum_on_zdt_position(uint8_t id, float position_deg);

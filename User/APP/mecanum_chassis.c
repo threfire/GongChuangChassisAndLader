@@ -38,6 +38,15 @@ static float velocity_pid(float error, float *integral, float *previous, float d
 
 void mecanum_init(void) { memset(&mecanum_ctx,0,sizeof(mecanum_ctx)); memset(&mecanum_velocity_pid_ctx,0,sizeof(mecanum_velocity_pid_ctx)); mecanum_ctx.last_odometer_tick=HAL_GetTick(); for(uint8_t id=1U;id<=4U;id++) ZDT_X42_V2_En_Control(id,true,0U); }
 void mecanum_set_target(float vx_mps, float vy_mps, float wz_rad_s) { mecanum_ctx.target_vx_mps=vx_mps; mecanum_ctx.target_vy_mps=vy_mps; mecanum_ctx.target_wz_rad_s=wz_rad_s; }
+void mecanum_set_output_enabled(uint8_t enabled)
+{
+    mecanum_ctx.output_enabled = enabled;
+    if (enabled == 0U)
+    {
+        mecanum_set_target(0.0f, 0.0f, 0.0f);
+        memset(&mecanum_velocity_pid_ctx, 0, sizeof(mecanum_velocity_pid_ctx));
+    }
+}
 
 void mecanum_odometer_rx(const uint8_t *data, uint16_t len)
 {
@@ -82,6 +91,12 @@ void mecanum_update(float dt_s)
     static const uint8_t ids[4]={1U,2U,3U,4U};
     static const float polarity[4]={1.0f,-1.0f,-1.0f,1.0f};
     float k=MECANUM_HALF_SUM_M;
+    if (mecanum_ctx.output_enabled == 0U)
+    {
+        for(uint8_t i=0;i<4;i++)
+            USER_ZDT_X42_V2_Torque_Control(&hfdcan1,ids[i],0U,MECANUM_TORQUE_RAMP_MA_S,0U,0U);
+        return;
+    }
     float wheel_v[4]={mecanum_ctx.target_vx_mps-mecanum_ctx.target_vy_mps+k*mecanum_ctx.target_wz_rad_s,mecanum_ctx.target_vx_mps+mecanum_ctx.target_vy_mps-k*mecanum_ctx.target_wz_rad_s,mecanum_ctx.target_vx_mps-mecanum_ctx.target_vy_mps-k*mecanum_ctx.target_wz_rad_s,mecanum_ctx.target_vx_mps+mecanum_ctx.target_vy_mps+k*mecanum_ctx.target_wz_rad_s};
     mecanum_velocity_pid_ctx.feedback[0] = mecanum_ctx.odometer_vx_body_mps;
     mecanum_velocity_pid_ctx.feedback[1] = mecanum_ctx.odometer_vy_body_mps;

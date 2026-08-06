@@ -36,6 +36,7 @@ void mecanum_direction_test_init(void)
     mecanum_test_ctx.odom_reset_sent = 0U;
     mecanum_test_ctx.running = MECANUM_DIRECTION_TEST_ENABLE;
     ws2812_set_odom_wait(1U);
+    mecanum_set_output_enabled(0U);
     mecanum_set_target(0.0f, 0.0f, 0.0f);
 }
 
@@ -60,13 +61,14 @@ void mecanum_direction_test_update(void)
         mecanum_test_ctx.step = MECANUM_TEST_FORWARD;
         mecanum_test_ctx.step_start_tick = HAL_GetTick();
         ws2812_set_odom_wait(0U);
+        mecanum_set_output_enabled(1U);
         mecanum_set_target(TEST_FORWARD_SPEED_MPS, 0.0f, 0.0f);
         return;
     }
 
     if (elapsed >= TEST_MOVE_TIME_MS)
     {
-        mecanum_set_target(0.0f, 0.0f, 0.0f);
+        mecanum_set_output_enabled(0U);
         mecanum_test_ctx.step = MECANUM_TEST_FINISHED;
         mecanum_test_ctx.running = 0U;
     }
