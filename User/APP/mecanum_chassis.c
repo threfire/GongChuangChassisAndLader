@@ -82,7 +82,7 @@ void mecanum_odometer_rx(const uint8_t *data, uint16_t len)
         float x=read_float(&data[i+2U]), y=read_float(&data[i+6U]), yaw=read_float(&data[i+10U]);
         float gyro_dps=read_float(&data[i+14U]);
         float body_vx=-read_float(&data[i+18U])*0.001f;
-        float body_vy=-read_float(&data[i+22U])*0.001f;
+        float body_vy=read_float(&data[i+22U])*0.001f;
         float a=yaw*0.01745329252f, c=cosf(a), sn=sinf(a);
         float vx=body_vx*c-body_vy*sn, vy=body_vx*sn+body_vy*c;
         float gyro=gyro_dps*0.01745329252f;
