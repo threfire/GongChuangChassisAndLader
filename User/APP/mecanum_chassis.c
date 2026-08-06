@@ -50,6 +50,7 @@ void mecanum_set_output_enabled(uint8_t enabled)
 }
 void mecanum_motor_torque_test(uint8_t id, uint8_t sign, uint16_t torque_ma)
 {
+    if (id == 1U || id == 4U) sign = (sign == 0U) ? 1U : 0U;
     if (id >= 1U && id <= 4U)
         USER_ZDT_X42_V2_Torque_Control(&hfdcan1, id, sign, MECANUM_TORQUE_RAMP_MA_S, torque_ma, 0U);
 }
