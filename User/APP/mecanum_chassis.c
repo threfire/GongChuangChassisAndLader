@@ -53,6 +53,10 @@ void mecanum_motor_torque_test(uint8_t id, uint8_t sign, uint16_t torque_ma)
     if (id >= 1U && id <= 4U)
         USER_ZDT_X42_V2_Torque_Control(&hfdcan1, id, sign, MECANUM_TORQUE_RAMP_MA_S, torque_ma, 0U);
 }
+void mecanum_set_direct_test_enabled(uint8_t enabled)
+{
+    mecanum_ctx.direct_test_enabled = enabled;
+}
 
 void mecanum_odometer_rx(const uint8_t *data, uint16_t len)
 {
@@ -99,6 +103,7 @@ void mecanum_update(float dt_s)
     static const uint8_t ids[4]={1U,2U,3U,4U};
     static const float polarity[4]={1.0f,-1.0f,-1.0f,1.0f};
     float k=MECANUM_HALF_SUM_M;
+    if (mecanum_ctx.direct_test_enabled != 0U) return;
     if (mecanum_ctx.output_enabled == 0U)
     {
         for(uint8_t i=0;i<4;i++)
