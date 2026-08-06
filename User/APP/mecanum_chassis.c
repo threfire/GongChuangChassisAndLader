@@ -82,7 +82,7 @@ void mecanum_odometer_rx(const uint8_t *data, uint16_t len)
         float x=read_float(&data[i+2U]), y=read_float(&data[i+6U]), yaw=read_float(&data[i+10U]);
         float gyro_dps=read_float(&data[i+14U]);
         float body_vx=-read_float(&data[i+18U])*0.001f;
-        float body_vy=read_float(&data[i+22U])*0.001f;
+        float body_vy=-read_float(&data[i+22U])*0.001f;
         float a=yaw*0.01745329252f, c=cosf(a), sn=sinf(a);
         float vx=body_vx*c-body_vy*sn, vy=body_vx*sn+body_vy*c;
         float gyro=gyro_dps*0.01745329252f;
@@ -126,7 +126,7 @@ void mecanum_update(float dt_s)
             USER_ZDT_X42_V2_Torque_Control(&hfdcan1,ids[i],0U,MECANUM_TORQUE_RAMP_MA_S,0U,0U);
         return;
     }
-    float wheel_v[4]={mecanum_ctx.target_vx_mps-mecanum_ctx.target_vy_mps+k*mecanum_ctx.target_wz_rad_s,mecanum_ctx.target_vx_mps+mecanum_ctx.target_vy_mps-k*mecanum_ctx.target_wz_rad_s,mecanum_ctx.target_vx_mps-mecanum_ctx.target_vy_mps-k*mecanum_ctx.target_wz_rad_s,mecanum_ctx.target_vx_mps+mecanum_ctx.target_vy_mps+k*mecanum_ctx.target_wz_rad_s};
+    float wheel_v[4]={mecanum_ctx.target_vx_mps+mecanum_ctx.target_vy_mps+k*mecanum_ctx.target_wz_rad_s,mecanum_ctx.target_vx_mps-mecanum_ctx.target_vy_mps-k*mecanum_ctx.target_wz_rad_s,mecanum_ctx.target_vx_mps+mecanum_ctx.target_vy_mps-k*mecanum_ctx.target_wz_rad_s,mecanum_ctx.target_vx_mps-mecanum_ctx.target_vy_mps+k*mecanum_ctx.target_wz_rad_s};
     mecanum_velocity_pid_ctx.feedback[0] = mecanum_ctx.odometer_vx_body_mps;
     mecanum_velocity_pid_ctx.feedback[1] = mecanum_ctx.odometer_vy_body_mps;
     mecanum_velocity_pid_ctx.feedback[2] = mecanum_ctx.odometer_gyro_dps * 0.01745329252f;
