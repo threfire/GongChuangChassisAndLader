@@ -1,5 +1,6 @@
 #include "mecanum_direction_test.h"
 #include "mecanum_chassis.h"
+#include "Safewarning.h"
 #include <math.h>
 
 #define TEST_ODOM_INIT_WAIT_MS 11000U
@@ -120,6 +121,7 @@ void mecanum_direction_test_init(void)
     mecanum_test_ctx.running = MECANUM_DIRECTION_TEST_ENABLE;
     mecanum_test_ctx.origin_captured = 0U;
     mecanum_test_ctx.odom_reset_sent = 0U;
+    ws2812_set_odom_wait(1U);
     mecanum_set_target(0.0f, 0.0f, 0.0f);
 }
 
@@ -147,6 +149,7 @@ void mecanum_direction_test_update(void)
         mecanum_test_ctx.origin_captured = 1U;
         test_next_step();
         mecanum_test_ctx.step_start_tick = HAL_GetTick();
+        ws2812_set_odom_wait(0U);
         test_set_target();
         return;
     }

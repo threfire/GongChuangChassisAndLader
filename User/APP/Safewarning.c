@@ -6,8 +6,31 @@
 uint8_t r = 1;
 uint8_t g = 1;
 uint8_t b = 1;
+static volatile uint8_t odom_wait_led;
+
+void ws2812_set_odom_wait(uint8_t enabled)
+{
+    odom_wait_led = enabled;
+}
 
 void ws2812_task(void){
+	static uint32_t blink_tick;
+	static uint8_t blink_on;
+	uint32_t now;
+
+	if (odom_wait_led != 0U)
+	{
+		now = HAL_GetTick();
+		if ((now - blink_tick) >= 250U)
+		{
+			blink_tick = now;
+			blink_on = (uint8_t)(blink_on == 0U);
+		}
+		WS2812_Ctrl(blink_on != 0U ? 255U : 0U,
+		           blink_on != 0U ? 180U : 0U, 0U);
+		return;
+	}
+
 	WS2812_Ctrl(r, g, b);
     r++;
     g += 5;

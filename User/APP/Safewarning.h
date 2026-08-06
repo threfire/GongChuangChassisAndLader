@@ -4,6 +4,7 @@
 #include "main.h"
 
 void ws2812_task(void);
+void ws2812_set_odom_wait(uint8_t enabled);
 // 提示音类型枚举
 typedef enum {
     BEEP_POWER_ON = 0,    // 开机提示音
