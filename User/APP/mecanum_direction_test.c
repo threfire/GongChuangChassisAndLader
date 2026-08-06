@@ -5,7 +5,7 @@
 #define TEST_ODOM_INIT_WAIT_MS 11000U
 #define TEST_MOVE_TIME_MS 2000U
 #define TEST_STOP_TIME_MS 1000U
-#define TEST_LINEAR_SPEED_MPS 0.10f
+#define TEST_TRANSLATION_TORQUE_MA 300.0f
 
 mecanum_test_context_t mecanum_test_ctx;
 
@@ -32,13 +32,13 @@ static void test_send_odom_zero(void)
 
 static void test_set_motion(void)
 {
-    float vx = 0.0f;
-    float vy = 0.0f;
-    if (mecanum_test_ctx.step == MECANUM_TEST_FORWARD) vx = TEST_LINEAR_SPEED_MPS;
-    if (mecanum_test_ctx.step == MECANUM_TEST_BACKWARD) vx = -TEST_LINEAR_SPEED_MPS;
-    if (mecanum_test_ctx.step == MECANUM_TEST_RIGHT) vy = -TEST_LINEAR_SPEED_MPS;
-    if (mecanum_test_ctx.step == MECANUM_TEST_LEFT) vy = TEST_LINEAR_SPEED_MPS;
-    mecanum_set_target(vx, vy, 0.0f);
+    float x_ma = 0.0f;
+    float y_ma = 0.0f;
+    if (mecanum_test_ctx.step == MECANUM_TEST_FORWARD) x_ma = TEST_TRANSLATION_TORQUE_MA;
+    if (mecanum_test_ctx.step == MECANUM_TEST_BACKWARD) x_ma = -TEST_TRANSLATION_TORQUE_MA;
+    if (mecanum_test_ctx.step == MECANUM_TEST_RIGHT) y_ma = -TEST_TRANSLATION_TORQUE_MA;
+    if (mecanum_test_ctx.step == MECANUM_TEST_LEFT) y_ma = TEST_TRANSLATION_TORQUE_MA;
+    mecanum_body_torque_test(x_ma, y_ma);
 }
 
 void mecanum_direction_test_init(void)
@@ -71,7 +71,7 @@ void mecanum_direction_test_update(void)
         mecanum_test_ctx.step = MECANUM_TEST_FORWARD;
         mecanum_test_ctx.step_start_tick = HAL_GetTick();
         ws2812_set_odom_wait(0U);
-        mecanum_set_output_enabled(1U);
+        mecanum_set_direct_test_enabled(1U);
         test_set_motion();
         return;
     }
@@ -80,12 +80,13 @@ void mecanum_direction_test_update(void)
         test_set_motion();
         return;
     }
-    mecanum_set_target(0.0f, 0.0f, 0.0f);
+    mecanum_body_torque_test(0.0f, 0.0f);
     if (elapsed < TEST_MOVE_TIME_MS + TEST_STOP_TIME_MS) return;
     mecanum_test_ctx.step = (mecanum_test_step_e)(mecanum_test_ctx.step + 1U);
     mecanum_test_ctx.step_start_tick = HAL_GetTick();
     if (mecanum_test_ctx.step == MECANUM_TEST_FINISHED)
     {
+        mecanum_set_direct_test_enabled(0U);
         mecanum_set_output_enabled(0U);
         mecanum_test_ctx.running = 0U;
         return;

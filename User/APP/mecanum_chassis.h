@@ -58,6 +58,7 @@ void mecanum_set_target(float vx_mps, float vy_mps, float wz_rad_s);
 void mecanum_set_output_enabled(uint8_t enabled);
 void mecanum_motor_torque_test(uint8_t id, uint8_t sign, uint16_t torque_ma);
 void mecanum_set_direct_test_enabled(uint8_t enabled);
+void mecanum_body_torque_test(float x_ma, float y_ma);
 void mecanum_update(float dt_s);
 void mecanum_odometer_rx(const uint8_t *data, uint16_t len);
 void mecanum_on_zdt_position(uint8_t id, float position_deg);

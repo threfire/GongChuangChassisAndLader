@@ -58,6 +58,13 @@ void mecanum_set_direct_test_enabled(uint8_t enabled)
 {
     mecanum_ctx.direct_test_enabled = enabled;
 }
+void mecanum_body_torque_test(float x_ma, float y_ma)
+{
+    float wheel[4] = {x_ma + y_ma, x_ma - y_ma, x_ma + y_ma, x_ma - y_ma};
+    for (uint8_t i = 0U; i < 4U; i++)
+        mecanum_motor_torque_test((uint8_t)(i + 1U), wheel[i] < 0.0f ? 1U : 0U,
+                                  torque_limit(wheel[i]));
+}
 
 void mecanum_odometer_rx(const uint8_t *data, uint16_t len)
 {
