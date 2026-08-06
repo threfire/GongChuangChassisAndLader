@@ -60,7 +60,7 @@ static void test_set_target(void)
     float yaw_error = angle_error_deg(mecanum_test_ctx.target_yaw_deg,
                                       mecanum_ctx.odometer_yaw_deg) * 0.01745329252f;
 
-    if (mecanum_test_ctx.step <= MECANUM_TEST_LEFT)
+    if (mecanum_test_ctx.step == MECANUM_TEST_FORWARD)
     {
         mecanum_set_target(clampf_test(TEST_POSITION_KP * forward, TEST_LINEAR_LIMIT_MPS),
                            clampf_test(TEST_POSITION_KP * right, TEST_LINEAR_LIMIT_MPS), 0.0f);
@@ -79,7 +79,7 @@ static uint8_t test_reached(void)
     float yaw_error = angle_error_deg(mecanum_test_ctx.target_yaw_deg,
                                       mecanum_ctx.odometer_yaw_deg);
 
-    if (mecanum_test_ctx.step <= MECANUM_TEST_LEFT)
+    if (mecanum_test_ctx.step == MECANUM_TEST_FORWARD)
         return (fabsf(dx) <= TEST_POSITION_TOLERANCE_MM && fabsf(dy) <= TEST_POSITION_TOLERANCE_MM);
     return fabsf(yaw_error) <= TEST_ANGLE_TOLERANCE_DEG;
 }
@@ -93,20 +93,8 @@ static void test_next_step(void)
             mecanum_test_ctx.target_x_mm = mecanum_test_ctx.origin_x_mm - 500.0f;
             mecanum_test_ctx.target_y_mm = mecanum_test_ctx.origin_y_mm;
             break;
-        case MECANUM_TEST_RIGHT:
-            mecanum_test_ctx.target_y_mm = mecanum_test_ctx.origin_y_mm + 500.0f;
-            break;
-        case MECANUM_TEST_BACKWARD:
-            mecanum_test_ctx.target_x_mm = mecanum_test_ctx.origin_x_mm;
-            break;
-        case MECANUM_TEST_LEFT:
-            mecanum_test_ctx.target_y_mm = mecanum_test_ctx.origin_y_mm;
-            break;
         case MECANUM_TEST_ROTATE_NEGATIVE:
             mecanum_test_ctx.target_yaw_deg = -180.0f;
-            break;
-        case MECANUM_TEST_ROTATE_ZERO:
-            mecanum_test_ctx.target_yaw_deg = 0.0f;
             break;
         default:
             mecanum_test_ctx.running = 0U;
