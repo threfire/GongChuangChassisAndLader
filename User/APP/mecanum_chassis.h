@@ -22,6 +22,14 @@ typedef struct {
     float target_vx_mps;
     float target_vy_mps;
     float target_wz_rad_s;
+    float odometer_x_mm;
+    float odometer_y_mm;
+    float odometer_yaw_deg;
+    float odometer_gyro_dps;
+    float odometer_vx_world_mps;
+    float odometer_vy_world_mps;
+    float odometer_vx_body_mps;
+    float odometer_vy_body_mps;
     float last_velocity[3];
     float acceleration[3];
     uint32_t last_odometer_tick;

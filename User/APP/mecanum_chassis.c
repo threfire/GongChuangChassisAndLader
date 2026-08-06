@@ -34,7 +34,14 @@ void mecanum_odometer_rx(const uint8_t *data, uint16_t len)
         float vx=read_float(&data[i+18U])*0.001f, vy=read_float(&data[i+22U])*0.001f;
         float a=yaw*0.01745329252f, c=cosf(a), sn=sinf(a);
         float body_vx=-(vx*c+vy*sn), body_vy=-vx*sn+vy*c;
-        (void)x; (void)y;
+        mecanum_ctx.odometer_x_mm=x;
+        mecanum_ctx.odometer_y_mm=y;
+        mecanum_ctx.odometer_yaw_deg=yaw;
+        mecanum_ctx.odometer_gyro_dps=gyro/0.01745329252f;
+        mecanum_ctx.odometer_vx_world_mps=vx;
+        mecanum_ctx.odometer_vy_world_mps=vy;
+        mecanum_ctx.odometer_vx_body_mps=body_vx;
+        mecanum_ctx.odometer_vy_body_mps=body_vy;
         uint32_t now=HAL_GetTick(); float dt=(float)(now-mecanum_ctx.last_odometer_tick)*0.001f;
         if(dt>0.001f && dt<0.2f) { for(uint8_t k=0;k<2;k++){float v=k==0?body_vx:body_vy; float raw=(v-mecanum_ctx.last_velocity[k])/dt; mecanum_ctx.acceleration[k]+=0.2f*(raw-mecanum_ctx.acceleration[k]); mecanum_ctx.last_velocity[k]=v;} float raw=(gyro-mecanum_ctx.last_velocity[2])/dt; mecanum_ctx.acceleration[2]+=0.2f*(raw-mecanum_ctx.acceleration[2]); mecanum_ctx.last_velocity[2]=gyro; }
         mecanum_ctx.last_odometer_tick=now; mecanum_ctx.odometer_valid=1U; return;
