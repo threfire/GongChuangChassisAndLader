@@ -5,7 +5,7 @@
 #include <string.h>
 
 #define MECANUM_HALF_SUM_M 0.25f
-#define MECANUM_TORQUE_MA 250U
+#define MECANUM_TORQUE_PER_MPS 1500.0f
 #define MECANUM_TORQUE_RAMP_MA_S 1000U
 #define ODOMETER_FRAME_LEN 28U
 
@@ -13,6 +13,12 @@ mecanum_context_t mecanum_ctx;
 
 static uint16_t crc16(const uint8_t *p, uint16_t n) { uint16_t c=0xFFFFU; for(uint16_t i=0;i<n;i++){c^=p[i];for(uint8_t b=0;b<8;b++)c=(c&1U)?(uint16_t)((c>>1)^0xA001U):(uint16_t)(c>>1);} return c; }
 static float read_float(const uint8_t *p) { float v; memcpy(&v,p,sizeof(v)); return v; }
+static uint16_t torque_from_command(float command)
+{
+    float torque = fabsf(command) * MECANUM_TORQUE_PER_MPS;
+    if (torque > 4000.0f) torque = 4000.0f;
+    return (uint16_t)torque;
+}
 
 void mecanum_init(void) { memset(&mecanum_ctx,0,sizeof(mecanum_ctx)); mecanum_ctx.last_odometer_tick=HAL_GetTick(); for(uint8_t id=1U;id<=4U;id++) ZDT_X42_V2_En_Control(id,true,0U); }
 void mecanum_set_target(float vx_mps, float vy_mps, float wz_rad_s) { mecanum_ctx.target_vx_mps=vx_mps; mecanum_ctx.target_vy_mps=vy_mps; mecanum_ctx.target_wz_rad_s=wz_rad_s; }
@@ -66,6 +72,6 @@ void mecanum_update(float dt_s)
         mecanum_ctx.wheel[i].target_mps = wheel_v[i];
         USER_ZDT_X42_V2_Torque_Control(&hfdcan1,ids[i],command < 0.0f ? 1U : 0U,
                                        MECANUM_TORQUE_RAMP_MA_S,
-                                       command == 0.0f ? 0U : MECANUM_TORQUE_MA,0U);
+                                       torque_from_command(command),0U);
     }
 }
