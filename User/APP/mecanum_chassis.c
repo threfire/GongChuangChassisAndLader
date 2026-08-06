@@ -23,7 +23,7 @@ static float read_float(const uint8_t *p) { float v; memcpy(&v,p,sizeof(v)); ret
 static uint16_t torque_limit(float torque)
 {
     torque = fabsf(torque);
-    if (torque > 2000.0f) torque = 2000.0f;
+    if (torque > 500.0f) torque = 500.0f;
     return (uint16_t)torque;
 }
 static float velocity_pid(float error, float *integral, float *previous, float dt, float kp, float ki, float kd)
