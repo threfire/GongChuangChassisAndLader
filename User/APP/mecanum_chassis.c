@@ -5,7 +5,7 @@
 #include <string.h>
 
 #define MECANUM_HALF_SUM_M 0.25f
-#define MECANUM_TORQUE_RAMP_MA_S 1000U
+#define MECANUM_TORQUE_RAMP_MA_S 65535U
 #define MECANUM_VEL_KP_XY 2500.0f
 #define MECANUM_VEL_KI_XY 200.0f
 #define MECANUM_VEL_KD_XY 10.0f
