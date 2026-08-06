@@ -12,6 +12,7 @@
 #define MECANUM_VEL_KP_WZ 100.0f
 #define MECANUM_VEL_KI_WZ 0.0f
 #define MECANUM_VEL_KD_WZ 0.0f
+#define MECANUM_WZ_OUTPUT_SIGN -1.0f
 #define ODOMETER_FRAME_LEN 28U
 
 mecanum_context_t mecanum_ctx;
@@ -111,6 +112,7 @@ void mecanum_update(float dt_s)
     mecanum_velocity_pid_ctx.output_ma[0] = velocity_pid(mecanum_velocity_pid_ctx.error[0], &mecanum_velocity_pid_ctx.integral[0], &mecanum_velocity_pid_ctx.prev_error[0], dt_s, MECANUM_VEL_KP_XY, MECANUM_VEL_KI_XY, MECANUM_VEL_KD_XY);
     mecanum_velocity_pid_ctx.output_ma[1] = velocity_pid(mecanum_velocity_pid_ctx.error[1], &mecanum_velocity_pid_ctx.integral[1], &mecanum_velocity_pid_ctx.prev_error[1], dt_s, MECANUM_VEL_KP_XY, MECANUM_VEL_KI_XY, MECANUM_VEL_KD_XY);
     mecanum_velocity_pid_ctx.output_ma[2] = velocity_pid(mecanum_velocity_pid_ctx.error[2], &mecanum_velocity_pid_ctx.integral[2], &mecanum_velocity_pid_ctx.prev_error[2], dt_s, MECANUM_VEL_KP_WZ, MECANUM_VEL_KI_WZ, MECANUM_VEL_KD_WZ);
+    mecanum_velocity_pid_ctx.output_ma[2] *= MECANUM_WZ_OUTPUT_SIGN;
     mecanum_velocity_pid_ctx.wheel_output_ma[0] = mecanum_velocity_pid_ctx.output_ma[0] - mecanum_velocity_pid_ctx.output_ma[1] + k * mecanum_velocity_pid_ctx.output_ma[2];
     mecanum_velocity_pid_ctx.wheel_output_ma[1] = mecanum_velocity_pid_ctx.output_ma[0] + mecanum_velocity_pid_ctx.output_ma[1] - k * mecanum_velocity_pid_ctx.output_ma[2];
     mecanum_velocity_pid_ctx.wheel_output_ma[2] = mecanum_velocity_pid_ctx.output_ma[0] - mecanum_velocity_pid_ctx.output_ma[1] - k * mecanum_velocity_pid_ctx.output_ma[2];
