@@ -32,14 +32,23 @@ typedef struct {
     float odometer_vy_body_mps;
     float last_velocity[3];
     float acceleration[3];
-    float velocity_integral[3];
-    float velocity_prev_error[3];
     uint32_t last_odometer_tick;
     uint8_t odometer_valid;
     uint8_t feedback_initialized;
 } mecanum_context_t;
 
+typedef struct {
+    float target[3];
+    float feedback[3];
+    float error[3];
+    float integral[3];
+    float prev_error[3];
+    float output_ma[3];
+    float wheel_output_ma[MECANUM_WHEEL_COUNT];
+} mecanum_velocity_pid_context_t;
+
 extern mecanum_context_t mecanum_ctx;
+extern mecanum_velocity_pid_context_t mecanum_velocity_pid_ctx;
 
 void mecanum_init(void);
 /* 车体系：vx 向前、vy 向右、wz 与里程计 yaw 正方向一致。 */

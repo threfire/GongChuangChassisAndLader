@@ -15,6 +15,7 @@
 #define ODOMETER_FRAME_LEN 28U
 
 mecanum_context_t mecanum_ctx;
+mecanum_velocity_pid_context_t mecanum_velocity_pid_ctx;
 
 static uint16_t crc16(const uint8_t *p, uint16_t n) { uint16_t c=0xFFFFU; for(uint16_t i=0;i<n;i++){c^=p[i];for(uint8_t b=0;b<8;b++)c=(c&1U)?(uint16_t)((c>>1)^0xA001U):(uint16_t)(c>>1);} return c; }
 static float read_float(const uint8_t *p) { float v; memcpy(&v,p,sizeof(v)); return v; }
@@ -35,7 +36,7 @@ static float velocity_pid(float error, float *integral, float *previous, float d
     return output;
 }
 
-void mecanum_init(void) { memset(&mecanum_ctx,0,sizeof(mecanum_ctx)); mecanum_ctx.last_odometer_tick=HAL_GetTick(); for(uint8_t id=1U;id<=4U;id++) ZDT_X42_V2_En_Control(id,true,0U); }
+void mecanum_init(void) { memset(&mecanum_ctx,0,sizeof(mecanum_ctx)); memset(&mecanum_velocity_pid_ctx,0,sizeof(mecanum_velocity_pid_ctx)); mecanum_ctx.last_odometer_tick=HAL_GetTick(); for(uint8_t id=1U;id<=4U;id++) ZDT_X42_V2_En_Control(id,true,0U); }
 void mecanum_set_target(float vx_mps, float vy_mps, float wz_rad_s) { mecanum_ctx.target_vx_mps=vx_mps; mecanum_ctx.target_vy_mps=vy_mps; mecanum_ctx.target_wz_rad_s=wz_rad_s; }
 
 void mecanum_odometer_rx(const uint8_t *data, uint16_t len)
@@ -82,21 +83,23 @@ void mecanum_update(float dt_s)
     static const float polarity[4]={1.0f,-1.0f,-1.0f,1.0f};
     float k=MECANUM_HALF_SUM_M;
     float wheel_v[4]={mecanum_ctx.target_vx_mps-mecanum_ctx.target_vy_mps+k*mecanum_ctx.target_wz_rad_s,mecanum_ctx.target_vx_mps+mecanum_ctx.target_vy_mps-k*mecanum_ctx.target_wz_rad_s,mecanum_ctx.target_vx_mps-mecanum_ctx.target_vy_mps-k*mecanum_ctx.target_wz_rad_s,mecanum_ctx.target_vx_mps+mecanum_ctx.target_vy_mps+k*mecanum_ctx.target_wz_rad_s};
-    float body_torque[3];
-    float wheel_torque[4];
-    float feedback[3] = {mecanum_ctx.odometer_vx_body_mps, mecanum_ctx.odometer_vy_body_mps,
-                         mecanum_ctx.odometer_gyro_dps * 0.01745329252f};
-    float target[3] = {mecanum_ctx.target_vx_mps, mecanum_ctx.target_vy_mps, mecanum_ctx.target_wz_rad_s};
+    mecanum_velocity_pid_ctx.feedback[0] = mecanum_ctx.odometer_vx_body_mps;
+    mecanum_velocity_pid_ctx.feedback[1] = mecanum_ctx.odometer_vy_body_mps;
+    mecanum_velocity_pid_ctx.feedback[2] = mecanum_ctx.odometer_gyro_dps * 0.01745329252f;
+    mecanum_velocity_pid_ctx.target[0] = mecanum_ctx.target_vx_mps;
+    mecanum_velocity_pid_ctx.target[1] = mecanum_ctx.target_vy_mps;
+    mecanum_velocity_pid_ctx.target[2] = mecanum_ctx.target_wz_rad_s;
+    for(uint8_t i=0;i<3;i++) mecanum_velocity_pid_ctx.error[i] = mecanum_velocity_pid_ctx.target[i] - mecanum_velocity_pid_ctx.feedback[i];
     if (dt_s <= 0.0f) dt_s = 0.01f;
-    body_torque[0] = velocity_pid(target[0] - feedback[0], &mecanum_ctx.velocity_integral[0], &mecanum_ctx.velocity_prev_error[0], dt_s, MECANUM_VEL_KP_XY, MECANUM_VEL_KI_XY, MECANUM_VEL_KD_XY);
-    body_torque[1] = velocity_pid(target[1] - feedback[1], &mecanum_ctx.velocity_integral[1], &mecanum_ctx.velocity_prev_error[1], dt_s, MECANUM_VEL_KP_XY, MECANUM_VEL_KI_XY, MECANUM_VEL_KD_XY);
-    body_torque[2] = velocity_pid(target[2] - feedback[2], &mecanum_ctx.velocity_integral[2], &mecanum_ctx.velocity_prev_error[2], dt_s, MECANUM_VEL_KP_WZ, MECANUM_VEL_KI_WZ, MECANUM_VEL_KD_WZ);
-    wheel_torque[0] = body_torque[0] - body_torque[1] + k * body_torque[2];
-    wheel_torque[1] = body_torque[0] + body_torque[1] - k * body_torque[2];
-    wheel_torque[2] = body_torque[0] - body_torque[1] - k * body_torque[2];
-    wheel_torque[3] = body_torque[0] + body_torque[1] + k * body_torque[2];
+    mecanum_velocity_pid_ctx.output_ma[0] = velocity_pid(mecanum_velocity_pid_ctx.error[0], &mecanum_velocity_pid_ctx.integral[0], &mecanum_velocity_pid_ctx.prev_error[0], dt_s, MECANUM_VEL_KP_XY, MECANUM_VEL_KI_XY, MECANUM_VEL_KD_XY);
+    mecanum_velocity_pid_ctx.output_ma[1] = velocity_pid(mecanum_velocity_pid_ctx.error[1], &mecanum_velocity_pid_ctx.integral[1], &mecanum_velocity_pid_ctx.prev_error[1], dt_s, MECANUM_VEL_KP_XY, MECANUM_VEL_KI_XY, MECANUM_VEL_KD_XY);
+    mecanum_velocity_pid_ctx.output_ma[2] = velocity_pid(mecanum_velocity_pid_ctx.error[2], &mecanum_velocity_pid_ctx.integral[2], &mecanum_velocity_pid_ctx.prev_error[2], dt_s, MECANUM_VEL_KP_WZ, MECANUM_VEL_KI_WZ, MECANUM_VEL_KD_WZ);
+    mecanum_velocity_pid_ctx.wheel_output_ma[0] = mecanum_velocity_pid_ctx.output_ma[0] - mecanum_velocity_pid_ctx.output_ma[1] + k * mecanum_velocity_pid_ctx.output_ma[2];
+    mecanum_velocity_pid_ctx.wheel_output_ma[1] = mecanum_velocity_pid_ctx.output_ma[0] + mecanum_velocity_pid_ctx.output_ma[1] - k * mecanum_velocity_pid_ctx.output_ma[2];
+    mecanum_velocity_pid_ctx.wheel_output_ma[2] = mecanum_velocity_pid_ctx.output_ma[0] - mecanum_velocity_pid_ctx.output_ma[1] - k * mecanum_velocity_pid_ctx.output_ma[2];
+    mecanum_velocity_pid_ctx.wheel_output_ma[3] = mecanum_velocity_pid_ctx.output_ma[0] + mecanum_velocity_pid_ctx.output_ma[1] + k * mecanum_velocity_pid_ctx.output_ma[2];
     for(uint8_t i=0;i<4;i++) {
-        float command = wheel_torque[i] * polarity[i];
+        float command = mecanum_velocity_pid_ctx.wheel_output_ma[i] * polarity[i];
         mecanum_ctx.wheel[i].target_mps = wheel_v[i];
         USER_ZDT_X42_V2_Torque_Control(&hfdcan1,ids[i],command < 0.0f ? 1U : 0U,
                                        MECANUM_TORQUE_RAMP_MA_S,
