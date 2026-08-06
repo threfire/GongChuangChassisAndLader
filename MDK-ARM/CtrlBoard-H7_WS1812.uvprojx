@@ -1544,6 +1544,11 @@
         <Group>
           <GroupName>Devices</GroupName>
           <Files>
+            <File>
+              <FileName>ws2812.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\User\Devices\WS2812\ws2812.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>

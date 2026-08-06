@@ -27,6 +27,7 @@
 /* USER CODE BEGIN Includes */
 #include "bsp_fdcan.h"
 #include "mecanum_chassis.h"
+#include "ws2812.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -49,6 +50,7 @@
 
 /* USER CODE END Variables */
 osThreadId ROBOT_TASKHandle;
+osThreadId LED_TaskHandle;
 
 /* Private function prototypes -----------------------------------------------*/
 /* USER CODE BEGIN FunctionPrototypes */
@@ -56,6 +58,7 @@ osThreadId ROBOT_TASKHandle;
 /* USER CODE END FunctionPrototypes */
 
 void Robot_TASK(void const * argument);
+void LedTask(void const * argument);
 
 void MX_FREERTOS_Init(void); /* (MISRA C 2004 rule 8.1) */
 
@@ -102,6 +105,9 @@ void MX_FREERTOS_Init(void) {
   /* USER CODE END RTOS_QUEUES */
 
   /* Create the thread(s) */
+  osThreadDef(LED_Task, LedTask, osPriorityNormal, 0, 128);
+  LED_TaskHandle = osThreadCreate(osThread(LED_Task), NULL);
+
   /* definition and creation of ROBOT_TASK */
   osThreadDef(ROBOT_TASK, Robot_TASK, osPriorityHigh, 0, 1024);
   ROBOT_TASKHandle = osThreadCreate(osThread(ROBOT_TASK), NULL);
@@ -110,6 +116,16 @@ void MX_FREERTOS_Init(void) {
   /* add threads, ... */
   /* USER CODE END RTOS_THREADS */
 
+}
+
+void LedTask(void const * argument)
+{
+  (void)argument;
+  for (;;) {
+    ws2812_task();
+    Beep_Task();
+    osDelay(1U);
+  }
 }
 
 /* USER CODE BEGIN Header_Robot_TASK */
