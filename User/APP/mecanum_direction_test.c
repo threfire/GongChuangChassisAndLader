@@ -5,6 +5,7 @@
 
 #define TEST_ODOM_INIT_WAIT_MS 11000U
 #define TEST_ANGLE_TOLERANCE_DEG 1.0f
+#define TEST_ROTATE_TIMEOUT_MS 3000U
 #define TEST_ANGLE_KP 1.0f
 #define TEST_ANGULAR_LIMIT_RAD_S 0.4f
 
@@ -75,9 +76,17 @@ void mecanum_direction_test_update(void)
         mecanum_test_ctx.step_start_tick = HAL_GetTick();
         ws2812_set_odom_wait(0U);
         mecanum_set_output_enabled(1U);
+        return;
     }
 
     yaw_error = angle_error(mecanum_test_ctx.target_yaw_deg, mecanum_ctx.odometer_yaw_deg);
+    if ((HAL_GetTick() - mecanum_test_ctx.step_start_tick) >= TEST_ROTATE_TIMEOUT_MS)
+    {
+        mecanum_set_output_enabled(0U);
+        mecanum_test_ctx.step = MECANUM_TEST_FINISHED;
+        mecanum_test_ctx.running = 0U;
+        return;
+    }
     if (fabsf(yaw_error) <= TEST_ANGLE_TOLERANCE_DEG)
     {
         mecanum_set_output_enabled(0U);
