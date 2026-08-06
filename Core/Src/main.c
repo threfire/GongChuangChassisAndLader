@@ -52,9 +52,8 @@
 /* Private variables ---------------------------------------------------------*/
 
 /* USER CODE BEGIN PV */
-uint8_t uart7_rebuffer[64];
-uint8_t miro_uart7_rebuffer[64];
-uint8_t uart1_rebuffer[10];
+__attribute__((at(0x30000000))) uint8_t uart7_rebuffer[64];
+__attribute__((at(0x30000040))) uint8_t uart1_rebuffer[64];
 
 /* USER CODE END PV */
 
@@ -201,6 +200,7 @@ void SystemClock_Config(void)
 void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef * huart, uint16_t Size)
 {
 	if(huart->Instance == UART7){
+		SCB_InvalidateDCache_by_Addr((uint32_t *)uart7_rebuffer, sizeof(uart7_rebuffer));
 		mecanum_odometer_rx(uart7_rebuffer, Size);
 		HAL_UARTEx_ReceiveToIdle_DMA(&huart7, uart7_rebuffer, sizeof(uart7_rebuffer));
 	}
