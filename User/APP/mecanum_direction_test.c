@@ -36,8 +36,8 @@ static void test_set_motion(void)
     float vy = 0.0f;
     if (mecanum_test_ctx.step == MECANUM_TEST_FORWARD) vx = TEST_LINEAR_SPEED_MPS;
     if (mecanum_test_ctx.step == MECANUM_TEST_BACKWARD) vx = -TEST_LINEAR_SPEED_MPS;
-    if (mecanum_test_ctx.step == MECANUM_TEST_RIGHT) vy = TEST_LINEAR_SPEED_MPS;
-    if (mecanum_test_ctx.step == MECANUM_TEST_LEFT) vy = -TEST_LINEAR_SPEED_MPS;
+    if (mecanum_test_ctx.step == MECANUM_TEST_RIGHT) vy = -TEST_LINEAR_SPEED_MPS;
+    if (mecanum_test_ctx.step == MECANUM_TEST_LEFT) vy = TEST_LINEAR_SPEED_MPS;
     mecanum_set_target(vx, vy, 0.0f);
 }
 

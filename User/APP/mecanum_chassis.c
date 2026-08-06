@@ -111,7 +111,7 @@ void mecanum_update(float dt_s)
             USER_ZDT_X42_V2_Torque_Control(&hfdcan1,ids[i],0U,MECANUM_TORQUE_RAMP_MA_S,0U,0U);
         return;
     }
-    float wheel_v[4]={mecanum_ctx.target_vx_mps-mecanum_ctx.target_vy_mps+k*mecanum_ctx.target_wz_rad_s,mecanum_ctx.target_vx_mps+mecanum_ctx.target_vy_mps-k*mecanum_ctx.target_wz_rad_s,mecanum_ctx.target_vx_mps-mecanum_ctx.target_vy_mps-k*mecanum_ctx.target_wz_rad_s,mecanum_ctx.target_vx_mps+mecanum_ctx.target_vy_mps+k*mecanum_ctx.target_wz_rad_s};
+    float wheel_v[4]={mecanum_ctx.target_vx_mps+mecanum_ctx.target_vy_mps+k*mecanum_ctx.target_wz_rad_s,mecanum_ctx.target_vx_mps-mecanum_ctx.target_vy_mps-k*mecanum_ctx.target_wz_rad_s,mecanum_ctx.target_vx_mps+mecanum_ctx.target_vy_mps-k*mecanum_ctx.target_wz_rad_s,mecanum_ctx.target_vx_mps-mecanum_ctx.target_vy_mps+k*mecanum_ctx.target_wz_rad_s};
     mecanum_velocity_pid_ctx.feedback[0] = mecanum_ctx.odometer_vx_body_mps;
     mecanum_velocity_pid_ctx.feedback[1] = mecanum_ctx.odometer_vy_body_mps;
     mecanum_velocity_pid_ctx.feedback[2] = mecanum_ctx.odometer_gyro_dps * 0.01745329252f;
