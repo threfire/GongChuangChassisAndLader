@@ -102,7 +102,7 @@ void mecanum_update(float dt_s)
 {
     (void)dt_s;
     static const uint8_t ids[4]={1U,2U,3U,4U};
-    static const float polarity[4]={-1.0f,-1.0f,-1.0f,-1.0f};
+    static const float polarity[4]={1.0f,1.0f,1.0f,1.0f};
     float k=MECANUM_HALF_SUM_M;
     if (mecanum_ctx.direct_test_enabled != 0U) return;
     if (mecanum_ctx.output_enabled == 0U)

@@ -3,9 +3,9 @@
 #include "Safewarning.h"
 
 #define TEST_ODOM_INIT_WAIT_MS 11000U
-#define TEST_MOTOR_RUN_MS 2000U
-#define TEST_MOTOR_STOP_MS 1000U
-#define TEST_MOTOR_TORQUE_MA 300U
+#define TEST_MOVE_TIME_MS 2000U
+#define TEST_STOP_TIME_MS 1000U
+#define TEST_LINEAR_SPEED_MPS 0.10f
 
 mecanum_test_context_t mecanum_test_ctx;
 
@@ -30,9 +30,15 @@ static void test_send_odom_zero(void)
     (void)HAL_UART_Transmit(&huart7, frame, sizeof(frame), 20U);
 }
 
-static uint8_t test_motor_id(void)
+static void test_set_motion(void)
 {
-    return (uint8_t)(mecanum_test_ctx.step - MECANUM_TEST_MOTOR_1 + 1U);
+    float vx = 0.0f;
+    float vy = 0.0f;
+    if (mecanum_test_ctx.step == MECANUM_TEST_FORWARD) vx = TEST_LINEAR_SPEED_MPS;
+    if (mecanum_test_ctx.step == MECANUM_TEST_BACKWARD) vx = -TEST_LINEAR_SPEED_MPS;
+    if (mecanum_test_ctx.step == MECANUM_TEST_RIGHT) vy = TEST_LINEAR_SPEED_MPS;
+    if (mecanum_test_ctx.step == MECANUM_TEST_LEFT) vy = -TEST_LINEAR_SPEED_MPS;
+    mecanum_set_target(vx, vy, 0.0f);
 }
 
 void mecanum_direction_test_init(void)
@@ -42,14 +48,13 @@ void mecanum_direction_test_init(void)
     mecanum_test_ctx.odom_reset_sent = 0U;
     mecanum_test_ctx.running = MECANUM_DIRECTION_TEST_ENABLE;
     ws2812_set_odom_wait(1U);
+    mecanum_set_direct_test_enabled(0U);
     mecanum_set_output_enabled(0U);
 }
 
 void mecanum_direction_test_update(void)
 {
     uint32_t elapsed;
-    uint8_t id;
-
     if (mecanum_test_ctx.running == 0U) return;
     elapsed = HAL_GetTick() - mecanum_test_ctx.step_start_tick;
     if (mecanum_test_ctx.step == MECANUM_TEST_WAIT)
@@ -63,30 +68,27 @@ void mecanum_direction_test_update(void)
             return;
         }
         if (mecanum_ctx.odometer_valid == 0U) return;
-        mecanum_test_ctx.step = MECANUM_TEST_MOTOR_1;
+        mecanum_test_ctx.step = MECANUM_TEST_FORWARD;
         mecanum_test_ctx.step_start_tick = HAL_GetTick();
         ws2812_set_odom_wait(0U);
         mecanum_set_output_enabled(1U);
-        mecanum_set_direct_test_enabled(1U);
+        test_set_motion();
         return;
     }
-
-    if (mecanum_test_ctx.step >= MECANUM_TEST_MOTOR_1 && mecanum_test_ctx.step <= MECANUM_TEST_MOTOR_4)
+    if (elapsed < TEST_MOVE_TIME_MS)
     {
-        id = test_motor_id();
-        if (elapsed < TEST_MOTOR_RUN_MS)
-        {
-            mecanum_motor_torque_test(id, 0U, TEST_MOTOR_TORQUE_MA);
-            return;
-        }
-        mecanum_motor_torque_test(id, 0U, 0U);
-        if (elapsed < (TEST_MOTOR_RUN_MS + TEST_MOTOR_STOP_MS)) return;
-        mecanum_test_ctx.step = (mecanum_test_step_e)(mecanum_test_ctx.step + 1U);
-        mecanum_test_ctx.step_start_tick = HAL_GetTick();
+        test_set_motion();
         return;
     }
-    mecanum_set_output_enabled(0U);
-    mecanum_set_direct_test_enabled(0U);
-    mecanum_test_ctx.step = MECANUM_TEST_FINISHED;
-    mecanum_test_ctx.running = 0U;
+    mecanum_set_target(0.0f, 0.0f, 0.0f);
+    if (elapsed < TEST_MOVE_TIME_MS + TEST_STOP_TIME_MS) return;
+    mecanum_test_ctx.step = (mecanum_test_step_e)(mecanum_test_ctx.step + 1U);
+    mecanum_test_ctx.step_start_tick = HAL_GetTick();
+    if (mecanum_test_ctx.step == MECANUM_TEST_FINISHED)
+    {
+        mecanum_set_output_enabled(0U);
+        mecanum_test_ctx.running = 0U;
+        return;
+    }
+    test_set_motion();
 }
