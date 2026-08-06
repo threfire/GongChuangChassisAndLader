@@ -2,7 +2,7 @@
 #include "mecanum_chassis.h"
 #include <math.h>
 
-#define TEST_START_DELAY_MS 1500U
+#define TEST_ODOM_INIT_WAIT_MS 11000U
 #define TEST_SETTLE_TIME_MS 500U
 #define TEST_POSITION_TOLERANCE_MM 3.0f
 #define TEST_ANGLE_TOLERANCE_DEG 1.0f
@@ -12,6 +12,27 @@
 #define TEST_ANGLE_KP 1.5f
 
 mecanum_test_context_t mecanum_test_ctx;
+
+static uint16_t test_crc16(const uint8_t *data, uint16_t length)
+{
+    uint16_t crc = 0xFFFFU;
+    for (uint16_t i = 0U; i < length; i++)
+    {
+        crc ^= data[i];
+        for (uint8_t bit = 0U; bit < 8U; bit++)
+            crc = (crc & 1U) ? (uint16_t)((crc >> 1) ^ 0xA001U) : (uint16_t)(crc >> 1);
+    }
+    return crc;
+}
+
+static void test_send_odom_zero(void)
+{
+    uint8_t frame[6] = {0xA5U, 0x5AU, 0xC3U, 0x00U, 0U, 0U};
+    uint16_t crc = test_crc16(frame, 4U);
+    frame[4] = (uint8_t)crc;
+    frame[5] = (uint8_t)(crc >> 8);
+    (void)HAL_UART_Transmit(&huart7, frame, sizeof(frame), 20U);
+}
 
 static float clampf_test(float value, float limit)
 {
@@ -98,6 +119,7 @@ void mecanum_direction_test_init(void)
     mecanum_test_ctx.step_start_tick = HAL_GetTick();
     mecanum_test_ctx.running = MECANUM_DIRECTION_TEST_ENABLE;
     mecanum_test_ctx.origin_captured = 0U;
+    mecanum_test_ctx.odom_reset_sent = 0U;
     mecanum_set_target(0.0f, 0.0f, 0.0f);
 }
 
@@ -105,21 +127,28 @@ void mecanum_direction_test_update(void)
 {
     uint32_t elapsed;
 
-    if (mecanum_test_ctx.running == 0U || mecanum_ctx.odometer_valid == 0U) return;
-    if (mecanum_test_ctx.origin_captured == 0U)
+    if (mecanum_test_ctx.running == 0U) return;
+    elapsed = HAL_GetTick() - mecanum_test_ctx.step_start_tick;
+    if (mecanum_test_ctx.step == MECANUM_TEST_WAIT)
     {
+        if (mecanum_test_ctx.odom_reset_sent == 0U)
+        {
+            if (elapsed < TEST_ODOM_INIT_WAIT_MS) return;
+            test_send_odom_zero();
+            mecanum_test_ctx.odom_reset_sent = 1U;
+            mecanum_ctx.odometer_valid = 0U;
+            mecanum_test_ctx.step_start_tick = HAL_GetTick();
+            return;
+        }
+        if (mecanum_ctx.odometer_valid == 0U) return;
         mecanum_test_ctx.origin_x_mm = mecanum_ctx.odometer_x_mm;
         mecanum_test_ctx.origin_y_mm = mecanum_ctx.odometer_y_mm;
         mecanum_test_ctx.origin_yaw_deg = mecanum_ctx.odometer_yaw_deg;
         mecanum_test_ctx.origin_captured = 1U;
-    }
-
-    elapsed = HAL_GetTick() - mecanum_test_ctx.step_start_tick;
-    if (mecanum_test_ctx.step == MECANUM_TEST_WAIT)
-    {
-        if (elapsed < TEST_START_DELAY_MS) return;
         test_next_step();
         mecanum_test_ctx.step_start_tick = HAL_GetTick();
+        test_set_target();
+        return;
     }
 
     if (test_reached())

@@ -28,6 +28,7 @@ typedef struct
     float target_y_mm;
     float target_yaw_deg;
     uint8_t origin_captured;
+    uint8_t odom_reset_sent;
     uint8_t running;
 } mecanum_test_context_t;
 
