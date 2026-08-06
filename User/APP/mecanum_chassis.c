@@ -9,9 +9,9 @@
 #define MECANUM_VEL_KP_XY 2500.0f
 #define MECANUM_VEL_KI_XY 200.0f
 #define MECANUM_VEL_KD_XY 10.0f
-#define MECANUM_VEL_KP_WZ 800.0f
-#define MECANUM_VEL_KI_WZ 80.0f
-#define MECANUM_VEL_KD_WZ 4.0f
+#define MECANUM_VEL_KP_WZ 100.0f
+#define MECANUM_VEL_KI_WZ 0.0f
+#define MECANUM_VEL_KD_WZ 0.0f
 #define ODOMETER_FRAME_LEN 28U
 
 mecanum_context_t mecanum_ctx;
