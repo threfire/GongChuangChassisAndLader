@@ -16,7 +16,7 @@ static float read_float(const uint8_t *p) { float v; memcpy(&v,p,sizeof(v)); ret
 static uint16_t torque_from_command(float command)
 {
     float torque = fabsf(command) * MECANUM_TORQUE_PER_MPS;
-    if (torque > 4000.0f) torque = 4000.0f;
+    if (torque > 2000.0f) torque = 2000.0f;
     return (uint16_t)torque;
 }
 
