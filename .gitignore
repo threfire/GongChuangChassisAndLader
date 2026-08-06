@@ -1,0 +1,7 @@
+.vscode/
+MDK-ARM/CtrlBoard-H7_WS1812/
+MDK-ARM/*.uvguix.*
+MDK-ARM/*.scvd
+MDK-ARM/JLinkLog.txt
+MDK-ARM/JLinkSettings.ini
+MDK-ARM/codex_build.log
