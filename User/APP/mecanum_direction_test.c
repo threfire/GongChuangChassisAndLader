@@ -33,8 +33,8 @@ static void test_set_target(void)
     float yaw = mecanum_ctx.odometer_yaw_deg * 0.01745329252f;
     float dx = (mecanum_test_ctx.target_x_mm - mecanum_ctx.odometer_x_mm) * 0.001f;
     float dy = (mecanum_test_ctx.target_y_mm - mecanum_ctx.odometer_y_mm) * 0.001f;
-    float forward = -(dx * cosf(yaw) + dy * sinf(yaw));
-    float right = -dx * sinf(yaw) + dy * cosf(yaw);
+    float forward = dx * cosf(yaw) + dy * sinf(yaw);
+    float right = dx * sinf(yaw) - dy * cosf(yaw);
     float yaw_error = angle_error_deg(mecanum_test_ctx.target_yaw_deg,
                                       mecanum_ctx.odometer_yaw_deg) * 0.01745329252f;
 
