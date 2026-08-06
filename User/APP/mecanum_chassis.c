@@ -54,14 +54,16 @@ void mecanum_odometer_rx(const uint8_t *data, uint16_t len)
     for(uint16_t i=0;i<=len-ODOMETER_FRAME_LEN;i++) if(data[i]==0xA5U && data[i+1U]==0x5AU) {
         uint16_t rx=(uint16_t)data[i+26U]|((uint16_t)data[i+27U]<<8); if(rx!=crc16(&data[i],26U)) continue;
         float x=read_float(&data[i+2U]), y=read_float(&data[i+6U]), yaw=read_float(&data[i+10U]);
-        float gyro=read_float(&data[i+14U])*0.01745329252f;
-        float vx=read_float(&data[i+18U])*0.001f, vy=read_float(&data[i+22U])*0.001f;
+        float gyro_dps=read_float(&data[i+14U]);
+        float body_vx=read_float(&data[i+18U])*0.001f;
+        float body_vy=read_float(&data[i+22U])*0.001f;
         float a=yaw*0.01745329252f, c=cosf(a), sn=sinf(a);
-        float body_vx=-(vx*c+vy*sn), body_vy=-vx*sn+vy*c;
+        float vx=body_vx*c-body_vy*sn, vy=body_vx*sn+body_vy*c;
+        float gyro=gyro_dps*0.01745329252f;
         mecanum_ctx.odometer_x_mm=x;
         mecanum_ctx.odometer_y_mm=y;
         mecanum_ctx.odometer_yaw_deg=yaw;
-        mecanum_ctx.odometer_gyro_dps=gyro/0.01745329252f;
+        mecanum_ctx.odometer_gyro_dps=gyro_dps;
         mecanum_ctx.odometer_vx_world_mps=vx;
         mecanum_ctx.odometer_vy_world_mps=vy;
         mecanum_ctx.odometer_vx_body_mps=body_vx;
