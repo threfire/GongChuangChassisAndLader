@@ -9,8 +9,12 @@
 #define TEST_ANGLE_TOLERANCE_DEG 1.0f
 #define TEST_LINEAR_LIMIT_MPS 0.15f
 #define TEST_ANGULAR_LIMIT_RAD_S 0.40f
-#define TEST_POSITION_KP 0.8f
-#define TEST_ANGLE_KP 1.5f
+#define TEST_POSITION_KP 1.0f
+#define TEST_POSITION_KI 0.0f
+#define TEST_POSITION_KD 0.1f
+#define TEST_ANGLE_KP 1.0f
+#define TEST_ANGLE_KI 0.0f
+#define TEST_ANGLE_KD 0.1f
 
 mecanum_test_context_t mecanum_test_ctx;
 
@@ -50,6 +54,31 @@ static float angle_error_deg(float target, float current)
     return error;
 }
 
+static void test_pid_reset(void)
+{
+    mecanum_test_ctx.position_integral[0] = 0.0f;
+    mecanum_test_ctx.position_integral[1] = 0.0f;
+    mecanum_test_ctx.position_prev_error[0] = 0.0f;
+    mecanum_test_ctx.position_prev_error[1] = 0.0f;
+    mecanum_test_ctx.yaw_integral = 0.0f;
+    mecanum_test_ctx.yaw_prev_error = 0.0f;
+    mecanum_test_ctx.pid_tick = HAL_GetTick();
+}
+
+static float test_pid_calc(float error, float *integral, float *prev_error,
+                           float kp, float ki, float kd)
+{
+    uint32_t now = HAL_GetTick();
+    float dt = (float)(now - mecanum_test_ctx.pid_tick) * 0.001f;
+    float derivative;
+
+    if (dt <= 0.0f || dt > 0.1f) dt = 0.01f;
+    *integral += error * dt;
+    derivative = (error - *prev_error) / dt;
+    *prev_error = error;
+    return kp * error + ki * (*integral) + kd * derivative;
+}
+
 static void test_set_target(void)
 {
     float yaw = mecanum_ctx.odometer_yaw_deg * 0.01745329252f;
@@ -59,16 +88,26 @@ static void test_set_target(void)
     float right = dx * sinf(yaw) - dy * cosf(yaw);
     float yaw_error = angle_error_deg(mecanum_test_ctx.target_yaw_deg,
                                       mecanum_ctx.odometer_yaw_deg) * 0.01745329252f;
+    float forward_cmd = test_pid_calc(forward, &mecanum_test_ctx.position_integral[0],
+                                      &mecanum_test_ctx.position_prev_error[0],
+                                      TEST_POSITION_KP, TEST_POSITION_KI, TEST_POSITION_KD);
+    float right_cmd = test_pid_calc(right, &mecanum_test_ctx.position_integral[1],
+                                    &mecanum_test_ctx.position_prev_error[1],
+                                    TEST_POSITION_KP, TEST_POSITION_KI, TEST_POSITION_KD);
+    float yaw_cmd = test_pid_calc(yaw_error, &mecanum_test_ctx.yaw_integral,
+                                  &mecanum_test_ctx.yaw_prev_error,
+                                  TEST_ANGLE_KP, TEST_ANGLE_KI, TEST_ANGLE_KD);
+    mecanum_test_ctx.pid_tick = HAL_GetTick();
 
     if (mecanum_test_ctx.step == MECANUM_TEST_FORWARD)
     {
-        mecanum_set_target(clampf_test(TEST_POSITION_KP * forward, TEST_LINEAR_LIMIT_MPS),
-                           clampf_test(TEST_POSITION_KP * right, TEST_LINEAR_LIMIT_MPS), 0.0f);
+        mecanum_set_target(clampf_test(forward_cmd, TEST_LINEAR_LIMIT_MPS),
+                           clampf_test(right_cmd, TEST_LINEAR_LIMIT_MPS), 0.0f);
     }
     else
     {
         mecanum_set_target(0.0f, 0.0f,
-                           clampf_test(TEST_ANGLE_KP * yaw_error, TEST_ANGULAR_LIMIT_RAD_S));
+                           clampf_test(yaw_cmd, TEST_ANGULAR_LIMIT_RAD_S));
     }
 }
 
@@ -109,6 +148,7 @@ void mecanum_direction_test_init(void)
     mecanum_test_ctx.running = MECANUM_DIRECTION_TEST_ENABLE;
     mecanum_test_ctx.origin_captured = 0U;
     mecanum_test_ctx.odom_reset_sent = 0U;
+    test_pid_reset();
     ws2812_set_odom_wait(1U);
     mecanum_set_target(0.0f, 0.0f, 0.0f);
 }
@@ -136,6 +176,7 @@ void mecanum_direction_test_update(void)
         mecanum_test_ctx.origin_yaw_deg = mecanum_ctx.odometer_yaw_deg;
         mecanum_test_ctx.origin_captured = 1U;
         test_next_step();
+        test_pid_reset();
         mecanum_test_ctx.step_start_tick = HAL_GetTick();
         ws2812_set_odom_wait(0U);
         test_set_target();
@@ -147,6 +188,7 @@ void mecanum_direction_test_update(void)
         mecanum_set_target(0.0f, 0.0f, 0.0f);
         if (elapsed < TEST_SETTLE_TIME_MS) return;
         test_next_step();
+        test_pid_reset();
         mecanum_test_ctx.step_start_tick = HAL_GetTick();
     }
     test_set_target();

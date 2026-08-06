@@ -23,6 +23,11 @@ typedef struct
     float target_x_mm;
     float target_y_mm;
     float target_yaw_deg;
+    float position_integral[2];
+    float position_prev_error[2];
+    float yaw_integral;
+    float yaw_prev_error;
+    uint32_t pid_tick;
     uint8_t origin_captured;
     uint8_t odom_reset_sent;
     uint8_t running;
