@@ -1,48 +1,23 @@
 #include "ws2812.h"
-#include "spi.h"
-#include "tim.h"
 
-#define WS2812_BYTES_PER_LED 24U
-#define BEEP_PWM_COMPARE 1000U
-static uint8_t s_ws2812_data[WS2812_BYTES_PER_LED];
-static uint16_t s_beep_ticks;
+#define WS2812_LowLevel    0xC0     // 0Ты
+#define WS2812_HighLevel   0xF0     // 1Ты
 
-static void ws2812_encode(uint8_t value, uint8_t *output)
+void WS2812_Ctrl(uint8_t r, uint8_t g, uint8_t b)
 {
-    for (uint8_t bit = 0U; bit < 8U; bit++) {
-        uint8_t code = (value & (uint8_t)(1U << (7U - bit))) ? 0xF8U : 0xC0U;
-        output[bit * 3U] = code;
-        output[bit * 3U + 1U] = code;
-        output[bit * 3U + 2U] = code;
+    uint8_t txbuf[24];
+    uint8_t res = 0;
+    for (int i = 0; i < 8; i++)
+    {
+        txbuf[7-i]  = (((g>>i)&0x01) ? WS2812_HighLevel : WS2812_LowLevel)>>1;
+        txbuf[15-i] = (((r>>i)&0x01) ? WS2812_HighLevel : WS2812_LowLevel)>>1;
+        txbuf[23-i] = (((b>>i)&0x01) ? WS2812_HighLevel : WS2812_LowLevel)>>1;
     }
-}
-
-void ws2812_init(void)
-{
-    ws2812_encode(0x00U, &s_ws2812_data[0]);
-    ws2812_encode(0x10U, &s_ws2812_data[8]);
-    ws2812_encode(0x00U, &s_ws2812_data[16]);
-}
-
-void ws2812_task(void) { HAL_SPI_Transmit(&hspi6, s_ws2812_data, sizeof(s_ws2812_data), 2U); }
-
-void Beep_Init(void)
-{
-    s_beep_ticks = 0U;
-    HAL_TIM_PWM_Start(&htim12, TIM_CHANNEL_2);
-    __HAL_TIM_SET_COMPARE(&htim12, TIM_CHANNEL_2, 0U);
-}
-
-void Beep_Play(uint16_t duration_ms)
-{
-    s_beep_ticks = duration_ms;
-    __HAL_TIM_SET_COMPARE(&htim12, TIM_CHANNEL_2, BEEP_PWM_COMPARE);
-}
-
-void Beep_Task(void)
-{
-    if (s_beep_ticks > 0U) {
-        s_beep_ticks--;
-        if (s_beep_ticks == 0U) __HAL_TIM_SET_COMPARE(&htim12, TIM_CHANNEL_2, 0U);
+    HAL_SPI_Transmit(&WS2812_SPI_UNIT, &res, 0, 0xFFFF);
+    while (WS2812_SPI_UNIT.State != HAL_SPI_STATE_READY);
+    HAL_SPI_Transmit(&WS2812_SPI_UNIT, txbuf, 24, 0xFFFF);
+    for (int i = 0; i < 100; i++)
+    {
+        HAL_SPI_Transmit(&WS2812_SPI_UNIT, &res, 1, 0xFFFF);
     }
 }

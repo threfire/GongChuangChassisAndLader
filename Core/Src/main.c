@@ -31,7 +31,7 @@
 #include "string.h"
 #include "ZDT_X42_V2.h"
 #include "mecanum_chassis.h"
-#include "ws2812.h"
+#include "Safewarning.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -108,9 +108,8 @@ int main(void)
   MX_TIM12_Init();
   /* USER CODE BEGIN 2 */
 	bsp_can_init();
-	ws2812_init();
 	Beep_Init();
-	Beep_Play(100U);
+	Beep_Play(BEEP_POWER_ON);
 	HAL_UARTEx_ReceiveToIdle_DMA(&huart7, uart7_rebuffer, sizeof(uart7_rebuffer));
 	HAL_UARTEx_ReceiveToIdle_DMA(&huart1, uart1_rebuffer, sizeof(uart1_rebuffer)*2);
 
@@ -237,6 +236,7 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 {
   /* USER CODE BEGIN Callback 0 */
 	if (htim->Instance == TIM6) {
+		Beep_Task();
   }
   /* USER CODE END Callback 0 */
   if (htim->Instance == TIM23) {

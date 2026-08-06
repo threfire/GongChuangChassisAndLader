@@ -27,7 +27,7 @@
 /* USER CODE BEGIN Includes */
 #include "bsp_fdcan.h"
 #include "mecanum_chassis.h"
-#include "ws2812.h"
+#include "Safewarning.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -123,7 +123,6 @@ void LedTask(void const * argument)
   (void)argument;
   for (;;) {
     ws2812_task();
-    Beep_Task();
     osDelay(1U);
   }
 }

@@ -1525,6 +1525,11 @@
           <GroupName>APP</GroupName>
           <Files>
             <File>
+              <FileName>Safewarning.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\User\APP\Safewarning.c</FilePath>
+            </File>
+            <File>
               <FileName>mecanum_chassis.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\User\APP\mecanum_chassis.c</FilePath>

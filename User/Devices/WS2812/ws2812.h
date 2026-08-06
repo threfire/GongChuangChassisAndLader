@@ -1,9 +1,12 @@
-#ifndef WS2812_H
-#define WS2812_H
-#include "main.h"
-void ws2812_init(void);
-void ws2812_task(void);
-void Beep_Init(void);
-void Beep_Play(uint16_t duration_ms);
-void Beep_Task(void);
+#ifndef __WS2812_H__
+#define __WS2812_H__
+ 
+ 
+#include "main.h" 
+
+
+#define WS2812_SPI_UNIT     hspi6
+extern SPI_HandleTypeDef WS2812_SPI_UNIT;
+ 
+void WS2812_Ctrl(uint8_t r, uint8_t g, uint8_t b);
 #endif
