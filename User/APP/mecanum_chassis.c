@@ -4,20 +4,13 @@
 #include <math.h>
 #include <string.h>
 
-#define MECANUM_WHEEL_RADIUS_M 0.039f
 #define MECANUM_HALF_SUM_M 0.25f
-#define MECANUM_RPM_LIMIT 500.0f
-#define MECANUM_ACCEL_FF 0.03f
-#define MECANUM_STATIC_FF 8.0f
-#define MECANUM_KP 0.6f
-#define MECANUM_KI 0.4f
-#define MECANUM_KD 0.005f
-#define MECANUM_CMD_RAMP 30000U
+#define MECANUM_TORQUE_MA 200U
+#define MECANUM_TORQUE_RAMP_MA_S 1000U
 #define ODOMETER_FRAME_LEN 28U
 
 mecanum_context_t mecanum_ctx;
 
-static float clampf_local(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
 static uint16_t crc16(const uint8_t *p, uint16_t n) { uint16_t c=0xFFFFU; for(uint16_t i=0;i<n;i++){c^=p[i];for(uint8_t b=0;b<8;b++)c=(c&1U)?(uint16_t)((c>>1)^0xA001U):(uint16_t)(c>>1);} return c; }
 static float read_float(const uint8_t *p) { float v; memcpy(&v,p,sizeof(v)); return v; }
 
@@ -63,20 +56,16 @@ void mecanum_on_zdt_can_frame(uint16_t can_id, uint8_t *data, uint8_t len)
 
 void mecanum_update(float dt_s)
 {
+    (void)dt_s;
     static const uint8_t ids[4]={1U,2U,3U,4U};
     static const float polarity[4]={1.0f,-1.0f,-1.0f,1.0f};
     float k=MECANUM_HALF_SUM_M;
     float wheel_v[4]={mecanum_ctx.target_vx_mps-mecanum_ctx.target_vy_mps+k*mecanum_ctx.target_wz_rad_s,mecanum_ctx.target_vx_mps+mecanum_ctx.target_vy_mps-k*mecanum_ctx.target_wz_rad_s,mecanum_ctx.target_vx_mps-mecanum_ctx.target_vy_mps-k*mecanum_ctx.target_wz_rad_s,mecanum_ctx.target_vx_mps+mecanum_ctx.target_vy_mps+k*mecanum_ctx.target_wz_rad_s};
-    float wheel_accel[4]={mecanum_ctx.acceleration[0]-mecanum_ctx.acceleration[1]+k*mecanum_ctx.acceleration[2],mecanum_ctx.acceleration[0]+mecanum_ctx.acceleration[1]-k*mecanum_ctx.acceleration[2],mecanum_ctx.acceleration[0]-mecanum_ctx.acceleration[1]-k*mecanum_ctx.acceleration[2],mecanum_ctx.acceleration[0]+mecanum_ctx.acceleration[1]+k*mecanum_ctx.acceleration[2]};
-    for(uint8_t i=0;i<4;i++) { float pos=mecanum_ctx.wheel[i].position_deg; if(mecanum_ctx.feedback_initialized) mecanum_ctx.wheel[i].speed_rpm=(pos-mecanum_ctx.wheel[i].prev_position_deg)/dt_s/360.0f*60.0f*polarity[i]; mecanum_ctx.wheel[i].prev_position_deg=pos; mecanum_ctx.wheel[i].target_mps=wheel_v[i]; }
-    mecanum_ctx.feedback_initialized=1U;
     for(uint8_t i=0;i<4;i++) {
-        float target_rpm=mecanum_ctx.wheel[i].target_mps/(2.0f*3.14159265359f*MECANUM_WHEEL_RADIUS_M)*60.0f;
-        float error=target_rpm-mecanum_ctx.wheel[i].speed_rpm; mecanum_ctx.wheel[i].integral=clampf_local(mecanum_ctx.wheel[i].integral+error*dt_s,-100.0f,100.0f);
-        float u=MECANUM_ACCEL_FF*wheel_accel[i]/(2.0f*3.14159265359f*MECANUM_WHEEL_RADIUS_M)*60.0f+MECANUM_STATIC_FF*(fabsf(target_rpm)>1.0f?(target_rpm>0?1.0f:-1.0f):0.0f)+MECANUM_KP*error+MECANUM_KI*mecanum_ctx.wheel[i].integral+MECANUM_KD*(error-mecanum_ctx.wheel[i].prev_error_rpm)/dt_s;
-        mecanum_ctx.wheel[i].prev_error_rpm=error; u=clampf_local(u,-MECANUM_RPM_LIMIT,MECANUM_RPM_LIMIT);
-        u*=polarity[i];
-        USER_ZDT_X42_V2_Read_Sys_Params(&hfdcan1,ids[i],S_CPOS);
-        USER_ZDT_X42_V2_Velocity_Control(&hfdcan1,ids[i],u<0.0f?1U:0U,MECANUM_CMD_RAMP,fabsf(u),0U);
+        float command = wheel_v[i] * polarity[i];
+        mecanum_ctx.wheel[i].target_mps = wheel_v[i];
+        USER_ZDT_X42_V2_Torque_Control(&hfdcan1,ids[i],command < 0.0f ? 1U : 0U,
+                                       MECANUM_TORQUE_RAMP_MA_S,
+                                       command == 0.0f ? 0U : MECANUM_TORQUE_MA,0U);
     }
 }
