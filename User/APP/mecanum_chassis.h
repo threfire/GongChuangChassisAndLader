@@ -3,25 +3,72 @@
 
 #include "main.h"
 
-#define ROBOT_TASK_PERIOD_MS 10U
-#define ROBOT_TASK_PERIOD_S 0.01f
+/* 机器人任务周期 */
+#define ROBOT_TASK_PERIOD_MS 10U /* 机器人控制任务周期，单位 ms。 */
+#define ROBOT_TASK_PERIOD_S 0.01f /* 机器人控制任务周期，单位 s。 */
 
-#define MECANUM_WHEEL_COUNT 4U
+/* 麦克纳姆底盘几何与 EMM 速度模式参数 */
+#define MECANUM_WHEEL_COUNT 4U /* 麦克纳姆轮数量。 */
+#define MECANUM_WHEEL_DIAMETER_M 0.078f /* 轮径，单位 m。 */
+#define MECANUM_WHEEL_RADIUS_M (MECANUM_WHEEL_DIAMETER_M * 0.5f) /* 轮半径，单位 m。 */
+#define MECANUM_WHEELBASE_M 0.198f /* 前后轮中心距，单位 m。 */
+#define MECANUM_TRACK_WIDTH_M 0.198f /* 左右轮中心距，单位 m。 */
+#define MECANUM_HALF_SUM_M ((MECANUM_WHEELBASE_M + MECANUM_TRACK_WIDTH_M) * 0.5f) /* 逆解角速度力臂，单位 m。 */
+#define MECANUM_EMM_SPEED_SCALE 2.0f /* 电机转速相对轮速的传动倍率。 */
+#define MECANUM_EMM_SPEED_COMPENSATION 1.05f /* EMM 速度指令补偿倍率。 */
+#define MECANUM_EMM_ACCEL 235U /* EMM 速度模式内部加速度，单位为驱动器参数计数。 */
+#define MECANUM_EMM_SN_F 0U /* EMM 多机同步标志，0 表示每帧立即执行。 */
+#define MECANUM_MAX_RPM 1000.0f /* 单轮速度指令限幅，单位 RPM。 */
+#define MECANUM_WHEEL_POLARITY_1 1U /* 1 号轮速度方向翻转标志。 */
+#define MECANUM_WHEEL_POLARITY_2 0U /* 2 号轮速度方向翻转标志。 */
+#define MECANUM_WHEEL_POLARITY_3 0U /* 3 号轮速度方向翻转标志。 */
+#define MECANUM_WHEEL_POLARITY_4 1U /* 4 号轮速度方向翻转标志。 */
+#define MECANUM_PI_F 3.14159265359f /* 圆周率。 */
+#define MECANUM_TWO_PI_F 6.28318530718f /* 一周角度，单位 rad。 */
+#define MECANUM_DEG_TO_RAD 0.01745329252f /* 角度转弧度系数。 */
+#define MECANUM_MM_TO_M 0.001f /* 毫米转米系数。 */
+#define MECANUM_MS_TO_S 0.001f /* 毫秒转秒系数。 */
+#define MECANUM_ODOMETER_OFFSET_X_MM 26.0f /* 里程计安装点相对底盘中心的 X 偏置，单位 mm。 */
+#define MECANUM_ODOMETER_OFFSET_Y_MM 0.0f /* 里程计安装点相对底盘中心的 Y 偏置，单位 mm。 */
 
-typedef struct {
+/* 姿态环 PID 与输出限幅 */
+#define MECANUM_ATTITUDE_KP 1.95f /* 姿态角误差比例系数。 */
+#define MECANUM_ATTITUDE_KI 0.05f /* 姿态角误差积分系数。 */
+#define MECANUM_ATTITUDE_KD 0.225f /* 偏航角速度阻尼系数，单位 s。 */
+#define MECANUM_ATTITUDE_INTEGRAL_LIMIT 1.0f /* 姿态积分项限幅，单位 rad·s。 */
+#define MECANUM_ATTITUDE_MAX_WZ_RAD_S 9.0f /* 姿态环角速度输出限幅，单位 rad/s。 */
+
+/* 坐标闭环路径参数 */
+#define MECANUM_PATH_ODOM_INIT_WAIT_MS 11000U /* 上电后里程计稳定等待时间，单位 ms。 */
+#define MECANUM_PATH_ODOM_SETTLE_WAIT_MS 100U /* 里程计清零帧下发后的数据稳定等待时间，单位 ms。 */
+#define MECANUM_PATH_HOLD_TIME_MS 1000U /* 停留点静止保持时间，单位 ms。 */
+#define MECANUM_PATH_TURN_START_DISTANCE_M 0.45f /* 距当前目标小于该距离时切换目标姿态，单位 m。 */
+#define MECANUM_POSITION_TOLERANCE_M 0.003f /* 精确点位置到点容差，单位 m。 */
+#define MECANUM_POSITION_YAW_TOLERANCE_RAD 0.02545329252f /* 精确点姿态到点容差，单位 rad。 */
+#define MECANUM_TRANSITION_POSITION_TOLERANCE_M 0.200f /* 过渡点位置切换容差，单位 m。 */
+#define MECANUM_TRANSITION_YAW_TOLERANCE_RAD 0.3545329252f /* 过渡点姿态切换容差，单位 rad。 */
+#define MECANUM_POSITION_STOP_SPEED_MPS 0.04f /* 停留点和终点确认静止速度阈值，单位 m/s。 */
+#define MECANUM_POSITION_KP 2.45f /* 世界坐标位置误差比例系数。 */
+#define MECANUM_POSITION_KI 0.01f /* 世界坐标位置误差积分系数。 */
+#define MECANUM_POSITION_KD 0.55f /* 世界坐标速度反馈阻尼系数，单位 s。 */
+#define MECANUM_POSITION_INTEGRAL_LIMIT 0.5f /* 位置积分项限幅，单位 m·s。 */
+#define MECANUM_POSITION_MAX_SPEED_MPS 0.50f /* 位置环平移速度整体限幅，单位 m/s。 */
+
+#define MECANUM_ODOMETER_FRAME_LEN 28U /* 里程计 UART 数据帧长度，单位 byte。 */
+
+typedef struct
+{
     float target_mps;
-    float integral;
-    float prev_error_rpm;
     float speed_rpm;
-    float position_deg;
-    float prev_position_deg;
 } mecanum_wheel_state_t;
 
-typedef struct {
+typedef struct
+{
     mecanum_wheel_state_t wheel[MECANUM_WHEEL_COUNT];
     float target_vx_mps;
     float target_vy_mps;
     float target_wz_rad_s;
+    float target_yaw_rad;
     float odometer_x_mm;
     float odometer_y_mm;
     float odometer_yaw_deg;
@@ -30,38 +77,24 @@ typedef struct {
     float odometer_vy_world_mps;
     float odometer_vx_body_mps;
     float odometer_vy_body_mps;
-    float last_velocity[3];
-    float acceleration[3];
     uint32_t last_odometer_tick;
     uint8_t odometer_valid;
-    uint8_t feedback_initialized;
     uint8_t output_enabled;
-    uint8_t direct_test_enabled;
+    uint8_t attitude_loop_enabled;
 } mecanum_context_t;
 
-typedef struct {
-    float target[3];
-    float feedback[3];
-    float error[3];
-    float integral[3];
-    float prev_error[3];
-    float output_ma[3];
-    float wheel_output_ma[MECANUM_WHEEL_COUNT];
-} mecanum_velocity_pid_context_t;
-
 extern mecanum_context_t mecanum_ctx;
-extern mecanum_velocity_pid_context_t mecanum_velocity_pid_ctx;
 
 void mecanum_init(void);
-/* 车体系：vx 向前、vy 向右、wz 与里程计 yaw 正方向一致。 */
+/* 车体坐标系：vx 向前、vy 向左，wz 与里程计 yaw 正方向一致。 */
 void mecanum_set_target(float vx_mps, float vy_mps, float wz_rad_s);
+void mecanum_set_yaw_target_rad(float yaw_rad);
+void mecanum_set_attitude_loop_enabled(uint8_t enabled);
 void mecanum_set_output_enabled(uint8_t enabled);
-void mecanum_motor_torque_test(uint8_t id, uint8_t sign, uint16_t torque_ma);
-void mecanum_set_direct_test_enabled(uint8_t enabled);
-void mecanum_body_torque_test(float x_ma, float y_ma);
+void mecanum_path_init(void);
+void mecanum_path_update(void);
 void mecanum_update(float dt_s);
 void mecanum_odometer_rx(const uint8_t *data, uint16_t len);
-void mecanum_on_zdt_position(uint8_t id, float position_deg);
 void mecanum_on_zdt_can_frame(uint16_t can_id, uint8_t *data, uint8_t len);
 
-#endif
+#endif /* MECANUM_CHASSIS_H */

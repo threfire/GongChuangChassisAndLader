@@ -1,154 +1,564 @@
 #include "mecanum_chassis.h"
-#include "ZDT_X42_V2.h"
-#include "bsp_fdcan.h"
+#include "Emm_V5.h"
+#include "Safewarning.h"
 #include <math.h>
 #include <string.h>
 
-#define MECANUM_HALF_SUM_M 0.25f
-#define MECANUM_TORQUE_RAMP_MA_S 10000U
-#define MECANUM_VEL_KP_XY 2500.0f
-#define MECANUM_VEL_KI_XY 0.0f
-#define MECANUM_VEL_KD_XY 0.0f
-#define MECANUM_VEL_KP_WZ 10000.0f
-#define MECANUM_VEL_KI_WZ 0.0f
-#define MECANUM_VEL_KD_WZ 100.0f
-#define MECANUM_WZ_OUTPUT_SIGN -1.0f
-#define MECANUM_WZ_LOOP_ENABLE 0U
-#define ODOMETER_FRAME_LEN 28U
-
 mecanum_context_t mecanum_ctx;
-mecanum_velocity_pid_context_t mecanum_velocity_pid_ctx;
+static float attitude_integral;
+static float odometer_origin_x_mm;
+static float odometer_origin_y_mm;
+static uint8_t odometer_origin_valid;
 
-static uint16_t crc16(const uint8_t *p, uint16_t n) { uint16_t c=0xFFFFU; for(uint16_t i=0;i<n;i++){c^=p[i];for(uint8_t b=0;b<8;b++)c=(c&1U)?(uint16_t)((c>>1)^0xA001U):(uint16_t)(c>>1);} return c; }
-static float read_float(const uint8_t *p) { float v; memcpy(&v,p,sizeof(v)); return v; }
-static uint16_t torque_limit(float torque)
+typedef enum
 {
-    torque = fabsf(torque);
-    if (torque > 1000.0f) torque = 1000.0f;
-    return (uint16_t)torque;
-}
-static float velocity_pid(float error, float *integral, float *previous, float dt, float kp, float ki, float kd)
+    MECANUM_PATH_WAIT = 0,
+    MECANUM_PATH_TO_TARGET,
+    MECANUM_PATH_HOLD,
+    MECANUM_PATH_FINISHED
+} mecanum_path_step_e;
+
+typedef struct
 {
-    float output;
-    *integral += error * dt;
-    if (*integral > 10.0f) *integral = 10.0f;
-    if (*integral < -10.0f) *integral = -10.0f;
-    output = kp * error + ki * (*integral) + kd * (error - *previous) / dt;
-    *previous = error;
-    return output;
+    float x_mm;
+    float y_mm;
+    float yaw_deg;
+    uint8_t hold;
+    uint8_t transition;
+} mecanum_path_target_t;
+
+typedef struct
+{
+    mecanum_path_step_e step;
+    uint32_t step_start_tick;
+    uint32_t odom_reset_tick;
+    uint32_t position_last_tick;
+    float cruise_yaw_rad;
+    uint8_t odom_reset_sent;
+    uint8_t target_index;
+} mecanum_path_context_t;
+
+static const mecanum_path_target_t mecanum_path_targets[] = {
+	{1050.0f, 88.5f, 0.0f, 1U, 0U},	/*取物料区*/
+	{1966.5f, 88.5f, 90.0f, 0U, 1U},	/*前往暂存区过渡点*/
+	{1966.5f, 1050.0f, 90.0f, 1U, 0U},	/*暂存区*/
+	{1966.5f, 1966.5f, 180.0f, 0U, 1U},	/*前往加工区过渡点*/
+	{1050.0f, 1966.5f, 180.0f, 1U, 0U},	/*加工区*/
+	{1050.0f, 88.5f, 0.0f, 1U, 0U},	/*取物料区*/
+    {1966.5f, 88.5f, 90.0f, 0U, 1U},
+    {1966.5f, 1050.0f, 90.0f, 1U, 0U},
+    {1966.5f, 1966.5f, 180.0f, 0U, 1U},
+    {1050.0f, 1966.5f, 180.0f, 1U, 0U},
+    {1050.0f, 88.5f, 180.0f, 0U, 1U},
+    {0.0f, 30.0f, 180.0f, 0U, 0U} /* 家：Y 轴补偿 +30 mm。 */
+};
+
+static mecanum_path_context_t mecanum_path_ctx;
+static float position_integral[2];
+
+static uint16_t crc16(const uint8_t *p, uint16_t n)
+{
+    uint16_t c = 0xFFFFU;
+    for (uint16_t i = 0U; i < n; i++)
+    {
+        c ^= p[i];
+        for (uint8_t b = 0U; b < 8U; b++)
+        {
+            c = (c & 1U) ? (uint16_t)((c >> 1) ^ 0xA001U) : (uint16_t)(c >> 1);
+        }
+    }
+    return c;
 }
 
-void mecanum_init(void) { memset(&mecanum_ctx,0,sizeof(mecanum_ctx)); memset(&mecanum_velocity_pid_ctx,0,sizeof(mecanum_velocity_pid_ctx)); mecanum_ctx.last_odometer_tick=HAL_GetTick(); for(uint8_t id=1U;id<=4U;id++) ZDT_X42_V2_En_Control(id,true,0U); }
-void mecanum_set_target(float vx_mps, float vy_mps, float wz_rad_s) { mecanum_ctx.target_vx_mps=vx_mps; mecanum_ctx.target_vy_mps=vy_mps; mecanum_ctx.target_wz_rad_s=wz_rad_s; }
+static float read_float(const uint8_t *p)
+{
+    float v;
+    memcpy(&v, p, sizeof(v));
+    return v;
+}
+
+static float clampf(float value, float min_value, float max_value)
+{
+    if (value < min_value)
+    {
+        return min_value;
+    }
+
+    if (value > max_value)
+    {
+        return max_value;
+    }
+
+    return value;
+}
+
+static float angle_wrap_rad(float angle_rad)
+{
+    /* 角度归一化到 [-pi, pi)，180°目标固定按负方向旋转。 */
+    while (angle_rad >= MECANUM_PI_F)
+    {
+        angle_rad -= MECANUM_TWO_PI_F;
+    }
+
+    while (angle_rad < -MECANUM_PI_F)
+    {
+        angle_rad += MECANUM_TWO_PI_F;
+    }
+    return angle_rad;
+}
+
+static void mecanum_send_odom_zero(void)
+{
+    uint8_t frame[6] = {0xA5U, 0x5AU, 0xC3U, 0x00U, 0U, 0U};
+    uint16_t crc = crc16(frame, 4U);
+    frame[4] = (uint8_t)crc;
+    frame[5] = (uint8_t)(crc >> 8);
+    (void)HAL_UART_Transmit(&huart7, frame, sizeof(frame), 20U);
+}
+
+static void mecanum_position_reset(void)
+{
+    position_integral[0] = 0.0f;
+    position_integral[1] = 0.0f;
+    mecanum_path_ctx.position_last_tick = 0U;
+}
+
+static float mecanum_position_pid(float error, float feedback_speed_mps,
+                                  uint8_t axis, float dt_s)
+{
+    position_integral[axis] = clampf(position_integral[axis] + error * dt_s,
+                                     -MECANUM_POSITION_INTEGRAL_LIMIT,
+                                     MECANUM_POSITION_INTEGRAL_LIMIT);
+
+    /* 目标点恒定时，误差微分等于位置反馈速度的相反数。 */
+    return clampf(MECANUM_POSITION_KP * error +
+                  MECANUM_POSITION_KI * position_integral[axis] +
+                  MECANUM_POSITION_KD * -feedback_speed_mps,
+                  -MECANUM_POSITION_MAX_SPEED_MPS,
+                  MECANUM_POSITION_MAX_SPEED_MPS);
+}
+
+static void mecanum_path_set_target(const mecanum_path_target_t *target, float dt_s)
+{
+    float yaw_rad = mecanum_ctx.odometer_yaw_deg * MECANUM_DEG_TO_RAD;
+    float error_x_m = (target->x_mm - mecanum_ctx.odometer_x_mm) * MECANUM_MM_TO_M;
+    float error_y_m = (target->y_mm - mecanum_ctx.odometer_y_mm) * MECANUM_MM_TO_M;
+    float cos_yaw = cosf(yaw_rad);
+    float sin_yaw = sinf(yaw_rad);
+    float vx_world_mps = mecanum_position_pid(error_x_m,
+                                               mecanum_ctx.odometer_vx_world_mps,
+                                               0U, dt_s);
+    float vy_world_mps = mecanum_position_pid(error_y_m,
+                                               mecanum_ctx.odometer_vy_world_mps,
+                                               1U, dt_s);
+    float vx_body_mps = vx_world_mps * cos_yaw + vy_world_mps * sin_yaw;
+    float vy_body_mps = -vx_world_mps * sin_yaw + vy_world_mps * cos_yaw;
+    float body_speed_mps = sqrtf(vx_body_mps * vx_body_mps +
+                                  vy_body_mps * vy_body_mps);
+
+    /* 平移指令按整体比例限幅，保持麦克纳姆逆解前的运动方向。 */
+    if (body_speed_mps > MECANUM_POSITION_MAX_SPEED_MPS)
+    {
+        float scale = MECANUM_POSITION_MAX_SPEED_MPS / body_speed_mps;
+        vx_body_mps *= scale;
+        vy_body_mps *= scale;
+    }
+
+    mecanum_set_target(vx_body_mps, vy_body_mps, 0.0f);
+}
+
+static uint8_t mecanum_path_target_reached(const mecanum_path_target_t *target)
+{
+    float dx_m = (target->x_mm - mecanum_ctx.odometer_x_mm) * MECANUM_MM_TO_M;
+    float dy_m = (target->y_mm - mecanum_ctx.odometer_y_mm) * MECANUM_MM_TO_M;
+    float yaw_rad = mecanum_ctx.odometer_yaw_deg * MECANUM_DEG_TO_RAD;
+    float target_yaw_rad = target->yaw_deg * MECANUM_DEG_TO_RAD;
+    float position_tolerance_m = (target->transition != 0U) ?
+                                 MECANUM_TRANSITION_POSITION_TOLERANCE_M :
+                                 MECANUM_POSITION_TOLERANCE_M;
+    float yaw_tolerance_rad = (target->transition != 0U) ?
+                              MECANUM_TRANSITION_YAW_TOLERANCE_RAD :
+                              MECANUM_POSITION_YAW_TOLERANCE_RAD;
+
+    return (uint8_t)(sqrtf(dx_m * dx_m + dy_m * dy_m) <= position_tolerance_m &&
+                     fabsf(angle_wrap_rad(target_yaw_rad - yaw_rad)) <= yaw_tolerance_rad);
+}
+
+static float mecanum_path_speed_mps(void)
+{
+    return sqrtf(mecanum_ctx.odometer_vx_world_mps *
+                 mecanum_ctx.odometer_vx_world_mps +
+                 mecanum_ctx.odometer_vy_world_mps *
+                 mecanum_ctx.odometer_vy_world_mps);
+}
+
+static void mecanum_path_update_yaw_target(const mecanum_path_target_t *target)
+{
+    float dx_m = (target->x_mm - mecanum_ctx.odometer_x_mm) * MECANUM_MM_TO_M;
+    float dy_m = (target->y_mm - mecanum_ctx.odometer_y_mm) * MECANUM_MM_TO_M;
+    float distance_m = sqrtf(dx_m * dx_m + dy_m * dy_m);
+
+    if (distance_m <= MECANUM_PATH_TURN_START_DISTANCE_M)
+    {
+        mecanum_set_yaw_target_rad(target->yaw_deg * MECANUM_DEG_TO_RAD);
+    }
+    else
+    {
+        mecanum_set_yaw_target_rad(mecanum_path_ctx.cruise_yaw_rad);
+    }
+}
+
+static void mecanum_path_next_target(void)
+{
+    mecanum_path_ctx.cruise_yaw_rad =
+        mecanum_path_targets[mecanum_path_ctx.target_index].yaw_deg * MECANUM_DEG_TO_RAD;
+    mecanum_path_ctx.target_index++;
+    if (mecanum_path_ctx.target_index >=
+        (uint8_t)(sizeof(mecanum_path_targets) / sizeof(mecanum_path_targets[0])))
+    {
+        mecanum_set_output_enabled(0U);
+        mecanum_path_ctx.step = MECANUM_PATH_FINISHED;
+        return;
+    }
+
+    mecanum_position_reset();
+    mecanum_path_ctx.step = MECANUM_PATH_TO_TARGET;
+}
+
+/** @brief 执行路径上电初始化和里程计清零等待步骤。 */
+static void mecanum_path_step_wait(uint32_t now)
+{
+    if (mecanum_path_ctx.odom_reset_sent == 0U)
+    {
+        if (now - mecanum_path_ctx.step_start_tick < MECANUM_PATH_ODOM_INIT_WAIT_MS)
+        {
+            return;
+        }
+
+        mecanum_send_odom_zero();
+        mecanum_path_ctx.odom_reset_sent = 1U;
+        mecanum_path_ctx.odom_reset_tick = now;
+        mecanum_ctx.odometer_valid = 0U;
+        odometer_origin_valid = 0U;
+        return;
+    }
+
+    if (now - mecanum_path_ctx.odom_reset_tick < MECANUM_PATH_ODOM_SETTLE_WAIT_MS ||
+        mecanum_ctx.odometer_valid == 0U)
+    {
+        return;
+    }
+
+    ws2812_set_odom_wait(0U);
+    mecanum_set_attitude_loop_enabled(1U);
+    mecanum_set_output_enabled(1U);
+    /* 首段先保持清零后首帧姿态，避免首个速度阶跃触发姿态突变。 */
+    mecanum_path_ctx.cruise_yaw_rad =
+        mecanum_ctx.odometer_yaw_deg * MECANUM_DEG_TO_RAD;
+    mecanum_set_yaw_target_rad(mecanum_path_ctx.cruise_yaw_rad);
+    mecanum_position_reset();
+    mecanum_path_ctx.step = MECANUM_PATH_TO_TARGET;
+}
+
+/** @brief 执行当前路径点的位置、姿态和到点状态判断。 */
+static void mecanum_path_step_target(uint32_t now)
+{
+    const mecanum_path_target_t *target =
+        &mecanum_path_targets[mecanum_path_ctx.target_index];
+    float dt_s = (mecanum_path_ctx.position_last_tick == 0U) ? ROBOT_TASK_PERIOD_S :
+                 (float)(now - mecanum_path_ctx.position_last_tick) * MECANUM_MS_TO_S;
+    mecanum_path_ctx.position_last_tick = now;
+    if (dt_s <= 0.0f || dt_s > 0.1f)
+    {
+        dt_s = ROBOT_TASK_PERIOD_S;
+    }
+
+    mecanum_path_update_yaw_target(target);
+    if (mecanum_path_target_reached(target) == 0U)
+    {
+        mecanum_path_set_target(target, dt_s);
+        return;
+    }
+
+    uint8_t is_final_target =
+        (uint8_t)(mecanum_path_ctx.target_index ==
+                  (uint8_t)(sizeof(mecanum_path_targets) /
+                            sizeof(mecanum_path_targets[0]) - 1U));
+    if (is_final_target != 0U)
+    {
+        if (mecanum_path_speed_mps() > MECANUM_POSITION_STOP_SPEED_MPS)
+        {
+            mecanum_path_set_target(target, dt_s);
+            return;
+        }
+
+        mecanum_set_output_enabled(0U);
+        mecanum_path_ctx.step = MECANUM_PATH_FINISHED;
+        return;
+    }
+
+    if (target->hold != 0U)
+    {
+        if (mecanum_path_speed_mps() > MECANUM_POSITION_STOP_SPEED_MPS)
+        {
+            mecanum_path_set_target(target, dt_s);
+            return;
+        }
+
+        mecanum_set_target(0.0f, 0.0f, 0.0f);
+        mecanum_path_ctx.step = MECANUM_PATH_HOLD;
+        mecanum_path_ctx.step_start_tick = now;
+        return;
+    }
+
+    /* 过渡点达到过渡容差后直接进入下一步骤。 */
+    mecanum_path_next_target();
+}
+
+/** @brief 执行停留点计时步骤。 */
+static void mecanum_path_step_hold(uint32_t now)
+{
+    if (now - mecanum_path_ctx.step_start_tick >= MECANUM_PATH_HOLD_TIME_MS)
+    {
+        mecanum_path_next_target();
+    }
+}
+
+void mecanum_init(void)
+{
+    memset(&mecanum_ctx, 0, sizeof(mecanum_ctx));
+    attitude_integral = 0.0f;
+    odometer_origin_x_mm = 0.0f;
+    odometer_origin_y_mm = 0.0f;
+    odometer_origin_valid = 0U;
+    mecanum_ctx.last_odometer_tick = HAL_GetTick();
+    for (uint8_t id = 1U; id <= MECANUM_WHEEL_COUNT; id++)
+    {
+        Emm_V5_En_Control(id, true, false);
+    }
+}
+
+void mecanum_set_target(float vx_mps, float vy_mps, float wz_rad_s)
+{
+    mecanum_ctx.target_vx_mps = vx_mps;
+    mecanum_ctx.target_vy_mps = vy_mps;
+    mecanum_ctx.target_wz_rad_s = wz_rad_s;
+}
+
+void mecanum_set_yaw_target_rad(float yaw_rad)
+{
+    float target_yaw_rad = angle_wrap_rad(yaw_rad);
+
+    if (fabsf(angle_wrap_rad(target_yaw_rad - mecanum_ctx.target_yaw_rad)) > 0.001f)
+    {
+        attitude_integral = 0.0f;
+    }
+    mecanum_ctx.target_yaw_rad = target_yaw_rad;
+}
+
+void mecanum_set_attitude_loop_enabled(uint8_t enabled)
+{
+    if (enabled != mecanum_ctx.attitude_loop_enabled)
+    {
+        attitude_integral = 0.0f;
+    }
+    mecanum_ctx.attitude_loop_enabled = enabled;
+}
+
 void mecanum_set_output_enabled(uint8_t enabled)
 {
     mecanum_ctx.output_enabled = enabled;
-    if (enabled != 0U)
-    {
-        mecanum_velocity_pid_ctx.prev_error[0] = mecanum_ctx.target_vx_mps - mecanum_ctx.odometer_vx_body_mps;
-        mecanum_velocity_pid_ctx.prev_error[1] = mecanum_ctx.target_vy_mps - mecanum_ctx.odometer_vy_body_mps;
-        mecanum_velocity_pid_ctx.prev_error[2] = mecanum_ctx.target_wz_rad_s - mecanum_ctx.odometer_gyro_dps * 0.01745329252f;
-        return;
-    }
     if (enabled == 0U)
     {
         mecanum_set_target(0.0f, 0.0f, 0.0f);
-        memset(&mecanum_velocity_pid_ctx, 0, sizeof(mecanum_velocity_pid_ctx));
     }
 }
-void mecanum_motor_torque_test(uint8_t id, uint8_t sign, uint16_t torque_ma)
+
+void mecanum_path_init(void)
 {
-    if (id == 1U || id == 4U) sign = (sign == 0U) ? 1U : 0U;
-    if (id >= 1U && id <= 4U)
-        USER_ZDT_X42_V2_Torque_Control(&hfdcan1, id, sign, MECANUM_TORQUE_RAMP_MA_S, torque_ma, 0U);
+    memset(&mecanum_path_ctx, 0, sizeof(mecanum_path_ctx));
+    mecanum_path_ctx.step = MECANUM_PATH_WAIT;
+    mecanum_path_ctx.step_start_tick = HAL_GetTick();
+    mecanum_position_reset();
+    ws2812_set_odom_wait(1U);
+    mecanum_set_attitude_loop_enabled(0U);
+    mecanum_set_output_enabled(0U);
 }
-void mecanum_set_direct_test_enabled(uint8_t enabled)
+
+void mecanum_path_update(void)
 {
-    mecanum_ctx.direct_test_enabled = enabled;
-}
-void mecanum_body_torque_test(float x_ma, float y_ma)
-{
-    float wheel[4] = {x_ma + y_ma, x_ma - y_ma, x_ma + y_ma, x_ma - y_ma};
-    for (uint8_t i = 0U; i < 4U; i++)
-        mecanum_motor_torque_test((uint8_t)(i + 1U), wheel[i] < 0.0f ? 1U : 0U,
-                                  torque_limit(wheel[i]));
+    uint32_t now = HAL_GetTick();
+
+    switch (mecanum_path_ctx.step)
+    {
+    case MECANUM_PATH_WAIT:
+        mecanum_path_step_wait(now);
+        break;
+
+    case MECANUM_PATH_TO_TARGET:
+        mecanum_path_step_target(now);
+        break;
+
+    case MECANUM_PATH_HOLD:
+        mecanum_path_step_hold(now);
+        break;
+
+    case MECANUM_PATH_FINISHED:
+        break;
+
+    default:
+        mecanum_set_output_enabled(0U);
+        mecanum_path_ctx.step = MECANUM_PATH_FINISHED;
+        break;
+    }
 }
 
 void mecanum_odometer_rx(const uint8_t *data, uint16_t len)
 {
-    if(data==0 || len<ODOMETER_FRAME_LEN) return;
-    for(uint16_t i=0;i<=len-ODOMETER_FRAME_LEN;i++) if(data[i]==0xA5U && data[i+1U]==0x5AU) {
-        uint16_t rx=(uint16_t)data[i+26U]|((uint16_t)data[i+27U]<<8); if(rx!=crc16(&data[i],26U)) continue;
-        float x=read_float(&data[i+2U]), y=read_float(&data[i+6U]), yaw=read_float(&data[i+10U]);
-        float gyro_dps=read_float(&data[i+14U]);
-        float body_vx=-read_float(&data[i+18U])*0.001f;
-        float body_vy=-read_float(&data[i+22U])*0.001f;
-        float a=yaw*0.01745329252f, c=cosf(a), sn=sinf(a);
-        float vx=body_vx*c-body_vy*sn, vy=body_vx*sn+body_vy*c;
-        float gyro=gyro_dps*0.01745329252f;
-        mecanum_ctx.odometer_x_mm=x;
-        mecanum_ctx.odometer_y_mm=y;
-        mecanum_ctx.odometer_yaw_deg=yaw;
-        mecanum_ctx.odometer_gyro_dps=gyro_dps;
-        mecanum_ctx.odometer_vx_world_mps=vx;
-        mecanum_ctx.odometer_vy_world_mps=vy;
-        mecanum_ctx.odometer_vx_body_mps=body_vx;
-        mecanum_ctx.odometer_vy_body_mps=body_vy;
-        uint32_t now=HAL_GetTick(); float dt=(float)(now-mecanum_ctx.last_odometer_tick)*0.001f;
-        if(dt>0.001f && dt<0.2f) { for(uint8_t k=0;k<2;k++){float v=k==0?body_vx:body_vy; float raw=(v-mecanum_ctx.last_velocity[k])/dt; mecanum_ctx.acceleration[k]+=0.2f*(raw-mecanum_ctx.acceleration[k]); mecanum_ctx.last_velocity[k]=v;} float raw=(gyro-mecanum_ctx.last_velocity[2])/dt; mecanum_ctx.acceleration[2]+=0.2f*(raw-mecanum_ctx.acceleration[2]); mecanum_ctx.last_velocity[2]=gyro; }
-        mecanum_ctx.last_odometer_tick=now; mecanum_ctx.odometer_valid=1U; return;
+    if (data == 0 || len < MECANUM_ODOMETER_FRAME_LEN)
+    {
+        return;
+    }
+    for (uint16_t i = 0U; i <= len - MECANUM_ODOMETER_FRAME_LEN; i++)
+    {
+        if (data[i] != 0xA5U || data[i + 1U] != 0x5AU)
+        {
+            continue;
+        }
+        uint16_t rx = (uint16_t)data[i + 26U] | ((uint16_t)data[i + 27U] << 8);
+        if (rx != crc16(&data[i], 26U))
+        {
+            continue;
+        }
+        float x = read_float(&data[i + 2U]);
+        float y = read_float(&data[i + 6U]);
+        float yaw = read_float(&data[i + 10U]);
+        float gyro_dps = read_float(&data[i + 14U]);
+        float body_vx = -read_float(&data[i + 18U]) * MECANUM_MM_TO_M;
+        float body_vy = -read_float(&data[i + 22U]) * MECANUM_MM_TO_M;
+        float yaw_rad = yaw * MECANUM_DEG_TO_RAD;
+        float c = cosf(yaw_rad);
+        float s = sinf(yaw_rad);
+        float odometer_x_mm = -x;
+        float odometer_y_mm = -y;
+
+        /* 里程计安装点坐标换算到底盘中心坐标。 */
+        float center_x_mm = odometer_x_mm +
+                            (c * MECANUM_ODOMETER_OFFSET_X_MM -
+                             s * MECANUM_ODOMETER_OFFSET_Y_MM);
+        float center_y_mm = odometer_y_mm +
+                            (s * MECANUM_ODOMETER_OFFSET_X_MM +
+                             c * MECANUM_ODOMETER_OFFSET_Y_MM);
+        if (odometer_origin_valid == 0U)
+        {
+            odometer_origin_x_mm = center_x_mm;
+            odometer_origin_y_mm = center_y_mm;
+            odometer_origin_valid = 1U;
+        }
+        mecanum_ctx.odometer_x_mm = center_x_mm - odometer_origin_x_mm;
+        mecanum_ctx.odometer_y_mm = center_y_mm - odometer_origin_y_mm;
+        mecanum_ctx.odometer_yaw_deg = yaw;
+        mecanum_ctx.odometer_gyro_dps = gyro_dps;
+        mecanum_ctx.odometer_vx_world_mps = body_vx * c - body_vy * s;
+        mecanum_ctx.odometer_vy_world_mps = body_vx * s + body_vy * c;
+        mecanum_ctx.odometer_vx_body_mps = body_vx;
+        mecanum_ctx.odometer_vy_body_mps = body_vy;
+        mecanum_ctx.last_odometer_tick = HAL_GetTick();
+        mecanum_ctx.odometer_valid = 1U;
+        return;
     }
 }
 
-void mecanum_on_zdt_position(uint8_t id, float position_deg) { if(id>=1U && id<=4U) mecanum_ctx.wheel[id-1U].position_deg=position_deg; }
-
 void mecanum_on_zdt_can_frame(uint16_t can_id, uint8_t *data, uint8_t len)
 {
-    if(data == 0 || len < 7U || data[0] != 0x36U || data[6] != 0x6BU) return;
-    uint8_t id = (uint8_t)can_id;
-    if(id < 1U || id > 4U) return;
-    int32_t raw = ((int32_t)data[2] << 24) | ((int32_t)data[3] << 16) |
-                  ((int32_t)data[4] << 8) | data[5];
-    if(data[1] == 0x01U) raw = -raw;
-    mecanum_on_zdt_position(id, (float)raw * 0.1f);
+    (void)can_id;
+    (void)data;
+    (void)len;
 }
 
 void mecanum_update(float dt_s)
 {
-    (void)dt_s;
-    static const uint8_t ids[4]={1U,2U,3U,4U};
-    static const float polarity[4]={-1.0f,1.0f,1.0f,-1.0f};
-    float k=MECANUM_HALF_SUM_M;
-    if (mecanum_ctx.direct_test_enabled != 0U) return;
-    if (mecanum_ctx.output_enabled == 0U)
+    if (dt_s <= 0.0f)
     {
-        for(uint8_t i=0;i<4;i++)
-            USER_ZDT_X42_V2_Torque_Control(&hfdcan1,ids[i],0U,MECANUM_TORQUE_RAMP_MA_S,0U,0U);
-        return;
+        dt_s = ROBOT_TASK_PERIOD_S;
     }
-    float wheel_v[4]={mecanum_ctx.target_vx_mps-mecanum_ctx.target_vy_mps+k*mecanum_ctx.target_wz_rad_s,mecanum_ctx.target_vx_mps+mecanum_ctx.target_vy_mps-k*mecanum_ctx.target_wz_rad_s,mecanum_ctx.target_vx_mps-mecanum_ctx.target_vy_mps-k*mecanum_ctx.target_wz_rad_s,mecanum_ctx.target_vx_mps+mecanum_ctx.target_vy_mps+k*mecanum_ctx.target_wz_rad_s};
-    mecanum_velocity_pid_ctx.feedback[0] = mecanum_ctx.odometer_vx_body_mps;
-    mecanum_velocity_pid_ctx.feedback[1] = mecanum_ctx.odometer_vy_body_mps;
-    mecanum_velocity_pid_ctx.feedback[2] = mecanum_ctx.odometer_gyro_dps * 0.01745329252f;
-    mecanum_velocity_pid_ctx.target[0] = mecanum_ctx.target_vx_mps;
-    mecanum_velocity_pid_ctx.target[1] = mecanum_ctx.target_vy_mps;
-    mecanum_velocity_pid_ctx.target[2] = mecanum_ctx.target_wz_rad_s;
-    for(uint8_t i=0;i<3;i++) mecanum_velocity_pid_ctx.error[i] = mecanum_velocity_pid_ctx.target[i] - mecanum_velocity_pid_ctx.feedback[i];
-    if (dt_s <= 0.0f) dt_s = 0.01f;
-    mecanum_velocity_pid_ctx.output_ma[0] = velocity_pid(mecanum_velocity_pid_ctx.error[0], &mecanum_velocity_pid_ctx.integral[0], &mecanum_velocity_pid_ctx.prev_error[0], dt_s, MECANUM_VEL_KP_XY, MECANUM_VEL_KI_XY, MECANUM_VEL_KD_XY);
-    mecanum_velocity_pid_ctx.output_ma[1] = velocity_pid(mecanum_velocity_pid_ctx.error[1], &mecanum_velocity_pid_ctx.integral[1], &mecanum_velocity_pid_ctx.prev_error[1], dt_s, MECANUM_VEL_KP_XY, MECANUM_VEL_KI_XY, MECANUM_VEL_KD_XY);
-    mecanum_velocity_pid_ctx.output_ma[2] = velocity_pid(mecanum_velocity_pid_ctx.error[2], &mecanum_velocity_pid_ctx.integral[2], &mecanum_velocity_pid_ctx.prev_error[2], dt_s, MECANUM_VEL_KP_WZ, MECANUM_VEL_KI_WZ, MECANUM_VEL_KD_WZ);
-    mecanum_velocity_pid_ctx.output_ma[2] *= MECANUM_WZ_OUTPUT_SIGN;
-    if (MECANUM_WZ_LOOP_ENABLE == 0U) mecanum_velocity_pid_ctx.output_ma[2] = 0.0f;
-    mecanum_velocity_pid_ctx.wheel_output_ma[0] = mecanum_velocity_pid_ctx.output_ma[0] - mecanum_velocity_pid_ctx.output_ma[1] + k * mecanum_velocity_pid_ctx.output_ma[2];
-    mecanum_velocity_pid_ctx.wheel_output_ma[1] = mecanum_velocity_pid_ctx.output_ma[0] + mecanum_velocity_pid_ctx.output_ma[1] - k * mecanum_velocity_pid_ctx.output_ma[2];
-    mecanum_velocity_pid_ctx.wheel_output_ma[2] = mecanum_velocity_pid_ctx.output_ma[0] - mecanum_velocity_pid_ctx.output_ma[1] - k * mecanum_velocity_pid_ctx.output_ma[2];
-    mecanum_velocity_pid_ctx.wheel_output_ma[3] = mecanum_velocity_pid_ctx.output_ma[0] + mecanum_velocity_pid_ctx.output_ma[1] + k * mecanum_velocity_pid_ctx.output_ma[2];
-    for(uint8_t i=0;i<4;i++) {
-        float command = mecanum_velocity_pid_ctx.wheel_output_ma[i] * polarity[i];
-        mecanum_ctx.wheel[i].target_mps = wheel_v[i];
-        USER_ZDT_X42_V2_Torque_Control(&hfdcan1,ids[i],command < 0.0f ? 1U : 0U,
-                                       MECANUM_TORQUE_RAMP_MA_S,
-                                       torque_limit(command),0U);
+    static const uint8_t polarity[MECANUM_WHEEL_COUNT] = {
+        MECANUM_WHEEL_POLARITY_1,
+        MECANUM_WHEEL_POLARITY_2,
+        MECANUM_WHEEL_POLARITY_3,
+        MECANUM_WHEEL_POLARITY_4
+    };
+    float wz = mecanum_ctx.target_wz_rad_s;
+
+    if (mecanum_ctx.attitude_loop_enabled != 0U)
+    {
+        float yaw_rad = mecanum_ctx.odometer_yaw_deg * MECANUM_DEG_TO_RAD;
+        float error = angle_wrap_rad(mecanum_ctx.target_yaw_rad - yaw_rad);
+        attitude_integral = clampf(attitude_integral + error * dt_s,
+                                   -MECANUM_ATTITUDE_INTEGRAL_LIMIT,
+                                   MECANUM_ATTITUDE_INTEGRAL_LIMIT);
+        wz += clampf(MECANUM_ATTITUDE_KP * error + MECANUM_ATTITUDE_KI * attitude_integral +
+                     MECANUM_ATTITUDE_KD *
+                     (-mecanum_ctx.odometer_gyro_dps * MECANUM_DEG_TO_RAD),
+                     -MECANUM_ATTITUDE_MAX_WZ_RAD_S, MECANUM_ATTITUDE_MAX_WZ_RAD_S);
+    }
+
+    float k = MECANUM_HALF_SUM_M;
+    float translation_mps[MECANUM_WHEEL_COUNT] = {
+        mecanum_ctx.target_vx_mps + mecanum_ctx.target_vy_mps,
+        mecanum_ctx.target_vx_mps - mecanum_ctx.target_vy_mps,
+        mecanum_ctx.target_vx_mps + mecanum_ctx.target_vy_mps,
+        mecanum_ctx.target_vx_mps - mecanum_ctx.target_vy_mps
+    };
+    float rotation_mps[MECANUM_WHEEL_COUNT] = {
+        k * wz,
+        -k * wz,
+        -k * wz,
+        k * wz
+    };
+    float linear_to_rpm = 60.0f / (MECANUM_TWO_PI_F * MECANUM_WHEEL_RADIUS_M) *
+                          MECANUM_EMM_SPEED_SCALE * MECANUM_EMM_SPEED_COMPENSATION;
+
+    float wheel_rpm[MECANUM_WHEEL_COUNT];
+    float wheel_scale = 1.0f;
+    const float max_wheel_mps = MECANUM_MAX_RPM / linear_to_rpm;
+
+    for (uint8_t i = 0U; i < MECANUM_WHEEL_COUNT; i++)
+    {
+        if (mecanum_ctx.output_enabled == 0U)
+        {
+            translation_mps[i] = 0.0f;
+            rotation_mps[i] = 0.0f;
+        }
+        if (translation_mps[i] > 0.0f)
+        {
+            float scale = (max_wheel_mps - rotation_mps[i]) / translation_mps[i];
+            if (scale < wheel_scale)
+            {
+                wheel_scale = scale;
+            }
+        }
+        else if (translation_mps[i] < 0.0f)
+        {
+            float scale = (-max_wheel_mps - rotation_mps[i]) / translation_mps[i];
+            if (scale < wheel_scale)
+            {
+                wheel_scale = scale;
+            }
+        }
+    }
+    wheel_scale = clampf(wheel_scale, 0.0f, 1.0f);
+
+    for (uint8_t i = 0U; i < MECANUM_WHEEL_COUNT; i++)
+    {
+        float wheel_mps = translation_mps[i] * wheel_scale + rotation_mps[i];
+        float rpm = wheel_mps * linear_to_rpm;
+        uint16_t speed = (uint16_t)fabsf(rpm);
+        uint8_t dir = (rpm < 0.0f) ? 1U : 0U;
+        dir ^= polarity[i];
+        mecanum_ctx.wheel[i].target_mps = wheel_mps;
+        mecanum_ctx.wheel[i].speed_rpm = rpm;
+        Emm_V5_Vel_Control((uint8_t)(i + 1U), dir, speed,
+                           MECANUM_EMM_ACCEL, MECANUM_EMM_SN_F);
     }
 }
