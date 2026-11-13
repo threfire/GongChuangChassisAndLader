@@ -10,6 +10,7 @@ static volatile uint8_t odom_wait_led;
 
 void ws2812_set_odom_wait(uint8_t enabled)
 {
+    /* 路径初始化期间点亮等待标志，LED 任务据此切换为橙色闪烁。 */
     odom_wait_led = enabled;
 }
 
@@ -18,6 +19,7 @@ void ws2812_task(void){
 	static uint8_t blink_on;
 	uint32_t now;
 
+	/* 等待里程计稳定时优先显示等待状态，避免被普通彩灯动画覆盖。 */
 	if (odom_wait_led != 0U)
 	{
 		now = HAL_GetTick();
@@ -54,22 +56,22 @@ void beep_test(void)
 
 Beep_State_t beep_state = {BEEP_POWER_ON, 0U, 0U, 0U, 0U, 0U};
 
-// 寮€鏈烘彁绀洪煶锛氫粠1kHz鍒?kHz鐨勭粏鑷撮煶闃?
+// 开机提示音：由 3 kHz、3.5 kHz、4 kHz 三个音符组成。
 static const Note_t power_on_melody[] = {
-    {3000, 200},   // 婊?
-	{3500, 200},   // 婊?
-	{4000, 400},   // 婊达級
+    {3000, 200},   // 第一个音符。
+	{3500, 200},   // 第二个音符。
+	{4000, 400},   // 结束音符。
     {0, 0}
 };
 
-// 鐭寜鎻愮ず闊筹細鐭績鐨?婊?锛?kHz锛?
+// 短按提示音：4 kHz 短音。
 static const Note_t short_press_melody[] = {
     {NOTE_4K, 100},
     {0, 50},
     {0, 0}
 };
 
-// 杩炴寜鎻愮ず闊筹細浣庨闀块煶锛堜娇鐢?kHz鍜?kHz浜ゆ浛锛岀獊鍑洪暱鎸夋劅锛?
+// 连按提示音：2 kHz 和 4 kHz 交替，形成较长提示音。
 static const Note_t long_press_melody[] = {
     {NOTE_2K, 300},
     {0, 100},
@@ -79,7 +81,7 @@ static const Note_t long_press_melody[] = {
     {0, 0}
 };
 
-// 閿欒鎻愮ず闊筹細鎬ヤ績鐨勪笅闄嶉煶锛堜粠4kHz鍒?kHz锛?
+// 错误提示音：4 kHz、3 kHz、2 kHz、1 kHz 依次下降。
 static const Note_t error_melody[] = {
     {NOTE_4K, 100},
     {NOTE_3K, 100},
@@ -88,7 +90,7 @@ static const Note_t error_melody[] = {
     {0, 0}
 };
 
-// 鎴愬姛鎻愮ず闊筹細娆㈠揩鐨勫弻闊筹紙4kHz涓?kHz浜ゆ浛锛?kHz鐣ラ珮浜庤皭鎸偣浣嗕粛鍦ㄥ彲鎺ュ彈鑼冨洿锛?
+// 成功提示音：4 kHz 与 5 kHz 交替，最后以 4 kHz 收尾。
 static const Note_t success_melody[] = {
     {NOTE_4K, 100},
     {0, 50},
@@ -98,7 +100,7 @@ static const Note_t success_melody[] = {
     {0, 0}
 };
 
-// 鑾峰彇瀵瑰簲鎻愮ず闊崇殑闊崇搴忓垪
+// 根据提示音类型返回对应的音符序列。
 static const Note_t* GetMelody(BeepType_t type) {
     switch(type) {
         case BEEP_POWER_ON:     return power_on_melody;
@@ -110,9 +112,9 @@ static const Note_t* GetMelody(BeepType_t type) {
     }
 }
 
-// 璁剧疆PWM棰戠巼
+// 设置蜂鸣器 PWM 频率和 50% 占空比。
 static void SetBeepFrequency(uint16_t freq) {
-    uint32_t tim_freq = 1000000;  // 瀹氭椂鍣ㄨ鏁版椂閽熶负1MHz锛圥SC=239锛?
+    uint32_t tim_freq = 1000000;  // TIM12 计数频率为 1 MHz。
     uint32_t arr, ccr;
     
     if (freq == 0) {
@@ -121,14 +123,14 @@ static void SetBeepFrequency(uint16_t freq) {
     }
     
     arr = tim_freq / freq;
-    ccr = arr / 2;  // 50%鍗犵┖姣?
+    ccr = arr / 2;  // 占空比为 50%。
     
     __HAL_TIM_SET_AUTORELOAD(&htim12, arr - 1);
     __HAL_TIM_SET_COMPARE(&htim12, TIM_CHANNEL_2, ccr);
     HAL_TIM_PWM_Start(&htim12, TIM_CHANNEL_2);
 }
 
-// 鍒濆鍖栬渹楦ｅ櫒
+// 初始化蜂鸣器状态并停止 PWM 输出。
 void Beep_Init(void) {
     beep_state.is_playing = 0;
     beep_state.step = 0;
@@ -136,7 +138,7 @@ void Beep_Init(void) {
     Beep_Stop();
 }
 
-// 鎾斁鎻愮ず闊?
+// 启动指定类型的提示音，新的提示音会覆盖当前播放状态。
 void Beep_Play(BeepType_t type) {
     if (beep_state.is_playing) {
         Beep_Stop();
@@ -148,7 +150,7 @@ void Beep_Play(BeepType_t type) {
     beep_state.is_playing = 1;
 }
 
-// 鍋滄铚傞福鍣?
+// 停止蜂鸣器并清除播放进度。
 void Beep_Stop(void) {
     HAL_TIM_PWM_Stop(&htim12, TIM_CHANNEL_2);
     beep_state.is_playing = 0;
@@ -156,12 +158,12 @@ void Beep_Stop(void) {
     beep_state.counter = 0;
 }
 
-// 妫€鏌ヨ渹楦ｅ櫒鏄惁姝ｅ湪鎾斁
+// 返回蜂鸣器是否正在播放。
 uint8_t Beep_IsPlaying(void) {
     return beep_state.is_playing;
 }
 
-// 铚傞福鍣ㄤ换鍔★紙姣?ms璋冪敤涓€娆★紝宸插湪TIM6涓柇涓墽琛岋級
+// 蜂鸣器周期任务，由 TIM6 中断每 1 ms 调用一次。
 void Beep_Task(void) {
     if (!beep_state.is_playing) {
         return;

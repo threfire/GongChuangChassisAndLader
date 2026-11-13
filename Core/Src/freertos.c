@@ -122,6 +122,7 @@ void LedTask(void const * argument)
 {
   (void)argument;
   for (;;) {
+    /* LED 任务独立运行：里程计等待阶段显示橙色闪烁，正常阶段显示状态动画。 */
     ws2812_task();
     osDelay(1U);
   }
@@ -137,17 +138,19 @@ void LedTask(void const * argument)
 void Robot_TASK(void const * argument)
 {
   /* USER CODE BEGIN Robot_TASK */
+  /* 底盘任务启动顺序：清零控制状态 → 初始化坐标点路径 → 周期更新路径和轮速。 */
   mecanum_init();
   mecanum_path_init();
   static TickType_t xLastWakeTime = 0;
-    const TickType_t xPeriod = pdMS_TO_TICKS(ROBOT_TASK_PERIOD_MS);  // ÿ 10ms ִ��һ�Σ�100Hz
+    const TickType_t xPeriod = pdMS_TO_TICKS(ROBOT_TASK_PERIOD_MS);  // 每 10 ms 执行一次，频率 100 Hz。
 
   /* Infinite loop */
   for (;;)
   {
+    /* 路径控制输出车体速度目标，底盘更新函数再完成姿态环、逆解和电机下发。 */
     mecanum_path_update();
     mecanum_update(ROBOT_TASK_PERIOD_S);
-    // ��֤���������ȶ�
+    // 采用绝对周期延时，降低任务调度抖动。
     vTaskDelayUntil(&xLastWakeTime, xPeriod);
 	  
   }

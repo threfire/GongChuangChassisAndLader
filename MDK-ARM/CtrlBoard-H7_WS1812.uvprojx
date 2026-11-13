@@ -1534,11 +1534,6 @@
               <FileType>1</FileType>
               <FilePath>..\User\APP\mecanum_chassis.c</FilePath>
             </File>
-            <File>
-              <FileName>mecanum_direction_test.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\User\APP\mecanum_direction_test.c</FilePath>
-            </File>
           </Files>
         </Group>
         <Group>

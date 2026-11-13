@@ -2,7 +2,20 @@
 /**
   ******************************************************************************
   * @file           : main.c
-  * @brief          : Main program body
+  * @brief          : Odom1 里程计 H7 底盘适配例程
+  *                   电机 ID 与里程计安装坐标系笛卡尔象限对应：
+  *                   y 轴向右、x 轴向上，ID1 为起始电机，
+  *                   沿逆时针方向依次为 ID2、ID3、ID4。
+  *
+  *                             x+
+  *                             ↑
+  *                       ID2   │   ID1
+  *                             │
+  *                 y-  ←───────┼───────→  y+
+  *                             │
+  *                       ID3   │   ID4
+  *                             ↓
+  *                             x-
   ******************************************************************************
   * @attention
   *
@@ -113,7 +126,7 @@ int main(void)
 	HAL_UARTEx_ReceiveToIdle_DMA(&huart1, uart1_rebuffer, sizeof(uart1_rebuffer)*2);
 
 //	__HAL_UART_ENABLE_IT(&huart7,UART_IT_IDLE);
-	HAL_Delay (1000);
+	HAL_Delay (500);
 	HAL_TIM_Base_Start_IT(&htim6);
 	// 播放开机提示音
 

@@ -6,8 +6,12 @@
 
 mecanum_context_t mecanum_ctx;
 static float attitude_integral;
+static float attitude_yaw_rad;
+static float attitude_last_yaw_rad;
+static uint8_t attitude_yaw_valid;
 static float odometer_origin_x_mm;
 static float odometer_origin_y_mm;
+static float odometer_origin_yaw_rad;
 static uint8_t odometer_origin_valid;
 
 typedef enum
@@ -39,20 +43,19 @@ typedef struct
 } mecanum_path_context_t;
 
 static const mecanum_path_target_t mecanum_path_targets[] = {
-	{1050.0f, 88.5f, 0.0f, 1U, 0U},	/*取物料区*/
-	{1966.5f, 88.5f, 90.0f, 0U, 1U},	/*前往暂存区过渡点*/
-	{1966.5f, 1050.0f, 90.0f, 1U, 0U},	/*暂存区*/
-	{1966.5f, 1966.5f, 180.0f, 0U, 1U},	/*前往加工区过渡点*/
-	{1050.0f, 1966.5f, 180.0f, 1U, 0U},	/*加工区*/
-	{1050.0f, 88.5f, 0.0f, 1U, 0U},	/*取物料区*/
-    {1966.5f, 88.5f, 90.0f, 0U, 1U},
-    {1966.5f, 1050.0f, 90.0f, 1U, 0U},
-    {1966.5f, 1966.5f, 180.0f, 0U, 1U},
-    {1050.0f, 1966.5f, 180.0f, 1U, 0U},
-    {1050.0f, 88.5f, 180.0f, 0U, 1U},
-    {0.0f, 30.0f, 180.0f, 0U, 0U} /* 家：Y 轴补偿 +30 mm。 */
+{-1050.0f, -88.5f, 0.0f, 1U, 0U},	/*取物料区*/
+{-1966.5f, -88.5f, 90.0f, 0U, 1U},	/*前往暂存区过渡点*/
+{-1966.5f, -1050.0f, 90.0f, 1U, 0U},	/*暂存区*/
+{-1966.5f, -1966.5f, 180.0f, 0U, 1U},	/*前往加工区过渡点*/
+{-1050.0f, -1966.5f, 180.0f, 1U, 0U},	/*加工区*/
+{-1050.0f, -88.5f, 0.0f, 1U, 0U},	/*取物料区*/
+{-1966.5f, -88.5f, 90.0f, 0U, 1U},
+{-1966.5f, -1050.0f, 90.0f, 1U, 0U},
+{-1966.5f, -1966.5f, 180.0f, 0U, 1U},
+{-1050.0f, -1966.5f, 180.0f, 1U, 0U},
+{-1050.0f, -88.5f, 0.0f, 0U, 1U},
+{0.0f, 0.0f, 0.0f, 0U, 0U} /* 终点：Y 轴补偿 +30 mm。 */
 };
-
 static mecanum_path_context_t mecanum_path_ctx;
 static float position_integral[2];
 
@@ -94,8 +97,8 @@ static float clampf(float value, float min_value, float max_value)
 
 static float angle_wrap_rad(float angle_rad)
 {
-    /* 角度归一化到 [-pi, pi)，180°目标固定按负方向旋转。 */
-    while (angle_rad >= MECANUM_PI_F)
+    /* 角度归一化到 [-pi, pi]，保留半圈目标原有的正负方向。 */
+    while (angle_rad > MECANUM_PI_F)
     {
         angle_rad -= MECANUM_TWO_PI_F;
     }
@@ -105,6 +108,20 @@ static float angle_wrap_rad(float angle_rad)
         angle_rad += MECANUM_TWO_PI_F;
     }
     return angle_rad;
+}
+
+static void attitude_yaw_update(float yaw_rad)
+{
+    if (attitude_yaw_valid == 0U)
+    {
+        attitude_yaw_rad = yaw_rad;
+        attitude_last_yaw_rad = yaw_rad;
+        attitude_yaw_valid = 1U;
+        return;
+    }
+
+    attitude_yaw_rad += angle_wrap_rad(yaw_rad - attitude_last_yaw_rad);
+    attitude_last_yaw_rad = yaw_rad;
 }
 
 static void mecanum_send_odom_zero(void)
@@ -126,16 +143,25 @@ static void mecanum_position_reset(void)
 static float mecanum_position_pid(float error, float feedback_speed_mps,
                                   uint8_t axis, float dt_s)
 {
-    position_integral[axis] = clampf(position_integral[axis] + error * dt_s,
-                                     -MECANUM_POSITION_INTEGRAL_LIMIT,
-                                     MECANUM_POSITION_INTEGRAL_LIMIT);
+    float integral = clampf(position_integral[axis] + error * dt_s,
+                            -MECANUM_POSITION_INTEGRAL_LIMIT,
+                            MECANUM_POSITION_INTEGRAL_LIMIT);
+    float unsaturated = MECANUM_POSITION_KP * error +
+                        MECANUM_POSITION_KI * integral +
+                        MECANUM_POSITION_KD * -feedback_speed_mps;
+    float output = clampf(unsaturated,
+                          -MECANUM_POSITION_MAX_SPEED_MPS,
+                          MECANUM_POSITION_MAX_SPEED_MPS);
 
-    /* 目标点恒定时，误差微分等于位置反馈速度的相反数。 */
-    return clampf(MECANUM_POSITION_KP * error +
-                  MECANUM_POSITION_KI * position_integral[axis] +
-                  MECANUM_POSITION_KD * -feedback_speed_mps,
-                  -MECANUM_POSITION_MAX_SPEED_MPS,
-                  MECANUM_POSITION_MAX_SPEED_MPS);
+    /* ????????????????????????????? */
+    if (output == unsaturated ||
+        (output >= MECANUM_POSITION_MAX_SPEED_MPS && error < 0.0f) ||
+        (output <= -MECANUM_POSITION_MAX_SPEED_MPS && error > 0.0f))
+    {
+        position_integral[axis] = integral;
+    }
+
+    return output;
 }
 
 static void mecanum_path_set_target(const mecanum_path_target_t *target, float dt_s)
@@ -240,6 +266,7 @@ static void mecanum_path_step_wait(uint32_t now)
         mecanum_path_ctx.odom_reset_tick = now;
         mecanum_ctx.odometer_valid = 0U;
         odometer_origin_valid = 0U;
+        attitude_yaw_valid = 0U;
         return;
     }
 
@@ -279,6 +306,9 @@ static void mecanum_path_step_target(uint32_t now)
         mecanum_path_set_target(target, dt_s);
         return;
     }
+
+    position_integral[0] = 0.0f;
+    position_integral[1] = 0.0f;
 
     uint8_t is_final_target =
         (uint8_t)(mecanum_path_ctx.target_index ==
@@ -326,10 +356,15 @@ static void mecanum_path_step_hold(uint32_t now)
 
 void mecanum_init(void)
 {
+    /* 初始化控制状态，并使能四个 EMM 电机驱动器。 */
     memset(&mecanum_ctx, 0, sizeof(mecanum_ctx));
     attitude_integral = 0.0f;
+    attitude_yaw_rad = 0.0f;
+    attitude_last_yaw_rad = 0.0f;
+    attitude_yaw_valid = 0U;
     odometer_origin_x_mm = 0.0f;
     odometer_origin_y_mm = 0.0f;
+    odometer_origin_yaw_rad = 0.0f;
     odometer_origin_valid = 0U;
     mecanum_ctx.last_odometer_tick = HAL_GetTick();
     for (uint8_t id = 1U; id <= MECANUM_WHEEL_COUNT; id++)
@@ -347,13 +382,14 @@ void mecanum_set_target(float vx_mps, float vy_mps, float wz_rad_s)
 
 void mecanum_set_yaw_target_rad(float yaw_rad)
 {
-    float target_yaw_rad = angle_wrap_rad(yaw_rad);
+    float target_change_rad = angle_wrap_rad(yaw_rad -
+                                              angle_wrap_rad(mecanum_ctx.target_yaw_rad));
 
-    if (fabsf(angle_wrap_rad(target_yaw_rad - mecanum_ctx.target_yaw_rad)) > 0.001f)
+    if (fabsf(target_change_rad) > 0.001f)
     {
         attitude_integral = 0.0f;
+        mecanum_ctx.target_yaw_rad += target_change_rad;
     }
-    mecanum_ctx.target_yaw_rad = target_yaw_rad;
 }
 
 void mecanum_set_attitude_loop_enabled(uint8_t enabled)
@@ -376,6 +412,7 @@ void mecanum_set_output_enabled(uint8_t enabled)
 
 void mecanum_path_init(void)
 {
+    /* 路径状态机从等待里程计稳定开始，输出保持关闭。 */
     memset(&mecanum_path_ctx, 0, sizeof(mecanum_path_ctx));
     mecanum_path_ctx.step = MECANUM_PATH_WAIT;
     mecanum_path_ctx.step_start_tick = HAL_GetTick();
@@ -387,6 +424,7 @@ void mecanum_path_init(void)
 
 void mecanum_path_update(void)
 {
+    /* 每个控制周期推进一次路径状态机，状态机只修改速度和姿态目标。 */
     uint32_t now = HAL_GetTick();
 
     switch (mecanum_path_ctx.step)
@@ -415,6 +453,7 @@ void mecanum_path_update(void)
 
 void mecanum_odometer_rx(const uint8_t *data, uint16_t len)
 {
+    /* 在 UART 接收回调中解析里程计帧，并将安装点数据换算到底盘中心坐标。 */
     if (data == 0 || len < MECANUM_ODOMETER_FRAME_LEN)
     {
         return;
@@ -434,21 +473,32 @@ void mecanum_odometer_rx(const uint8_t *data, uint16_t len)
         float y = read_float(&data[i + 6U]);
         float yaw = read_float(&data[i + 10U]);
         float gyro_dps = read_float(&data[i + 14U]);
-        float body_vx = -read_float(&data[i + 18U]) * MECANUM_MM_TO_M;
-        float body_vy = -read_float(&data[i + 22U]) * MECANUM_MM_TO_M;
+        float body_vx = read_float(&data[i + 18U]) * MECANUM_MM_TO_M;
+        float body_vy = read_float(&data[i + 22U]) * MECANUM_MM_TO_M;
         float yaw_rad = yaw * MECANUM_DEG_TO_RAD;
+        attitude_yaw_update(yaw_rad);
         float c = cosf(yaw_rad);
         float s = sinf(yaw_rad);
-        float odometer_x_mm = -x;
-        float odometer_y_mm = -y;
+        float odometer_x_mm = x;
+        float odometer_y_mm = y;
+
+        if (odometer_origin_valid == 0U)
+        {
+            odometer_origin_yaw_rad = yaw_rad;
+        }
+
+        /* XY 清零不改变里程计偏航角，偏置旋转必须使用清零后的相对航向。 */
+        float offset_yaw_rad = angle_wrap_rad(yaw_rad - odometer_origin_yaw_rad);
+        float offset_c = cosf(offset_yaw_rad);
+        float offset_s = sinf(offset_yaw_rad);
 
         /* 里程计安装点坐标换算到底盘中心坐标。 */
-        float center_x_mm = odometer_x_mm +
-                            (c * MECANUM_ODOMETER_OFFSET_X_MM -
-                             s * MECANUM_ODOMETER_OFFSET_Y_MM);
-        float center_y_mm = odometer_y_mm +
-                            (s * MECANUM_ODOMETER_OFFSET_X_MM +
-                             c * MECANUM_ODOMETER_OFFSET_Y_MM);
+        float center_x_mm = odometer_x_mm -
+                            (offset_c * MECANUM_ODOMETER_OFFSET_X_MM -
+                             offset_s * MECANUM_ODOMETER_OFFSET_Y_MM);
+        float center_y_mm = odometer_y_mm -
+                            (offset_s * MECANUM_ODOMETER_OFFSET_X_MM +
+                             offset_c * MECANUM_ODOMETER_OFFSET_Y_MM);
         if (odometer_origin_valid == 0U)
         {
             odometer_origin_x_mm = center_x_mm;
@@ -478,6 +528,7 @@ void mecanum_on_zdt_can_frame(uint16_t can_id, uint8_t *data, uint8_t len)
 
 void mecanum_update(float dt_s)
 {
+    /* 控制链：姿态误差修正 → 麦克纳姆轮逆解 → 单轮限速 → EMM 速度指令。 */
     if (dt_s <= 0.0f)
     {
         dt_s = ROBOT_TASK_PERIOD_S;
@@ -492,30 +543,52 @@ void mecanum_update(float dt_s)
 
     if (mecanum_ctx.attitude_loop_enabled != 0U)
     {
-        float yaw_rad = mecanum_ctx.odometer_yaw_deg * MECANUM_DEG_TO_RAD;
-        float error = angle_wrap_rad(mecanum_ctx.target_yaw_rad - yaw_rad);
-        attitude_integral = clampf(attitude_integral + error * dt_s,
-                                   -MECANUM_ATTITUDE_INTEGRAL_LIMIT,
-                                   MECANUM_ATTITUDE_INTEGRAL_LIMIT);
-        wz += clampf(MECANUM_ATTITUDE_KP * error + MECANUM_ATTITUDE_KI * attitude_integral +
-                     MECANUM_ATTITUDE_KD *
-                     (-mecanum_ctx.odometer_gyro_dps * MECANUM_DEG_TO_RAD),
-                     -MECANUM_ATTITUDE_MAX_WZ_RAD_S, MECANUM_ATTITUDE_MAX_WZ_RAD_S);
+        float error = angle_wrap_rad(mecanum_ctx.target_yaw_rad - attitude_yaw_rad);
+        float integral_candidate = attitude_integral;
+        if (fabsf(error) < MECANUM_ATTITUDE_I_ENABLE_ERROR_RAD)
+        {
+            integral_candidate = clampf(attitude_integral + error * dt_s,
+                                        -MECANUM_ATTITUDE_INTEGRAL_LIMIT,
+                                        MECANUM_ATTITUDE_INTEGRAL_LIMIT);
+        }
+        else
+        {
+            attitude_integral = 0.0f;
+            integral_candidate = 0.0f;
+        }
+
+        float attitude_unsaturated = MECANUM_ATTITUDE_KP * error +
+                                     MECANUM_ATTITUDE_KI * integral_candidate +
+                                     MECANUM_ATTITUDE_KD *
+                                     (-mecanum_ctx.odometer_gyro_dps * MECANUM_DEG_TO_RAD);
+        float attitude_wz = clampf(attitude_unsaturated,
+                                   -MECANUM_ATTITUDE_MAX_WZ_RAD_S,
+                                   MECANUM_ATTITUDE_MAX_WZ_RAD_S);
+        if (fabsf(error) < MECANUM_ATTITUDE_I_ENABLE_ERROR_RAD &&
+            (attitude_unsaturated == attitude_wz ||
+             (attitude_wz >= MECANUM_ATTITUDE_MAX_WZ_RAD_S && error < 0.0f) ||
+             (attitude_wz <= -MECANUM_ATTITUDE_MAX_WZ_RAD_S && error > 0.0f)))
+        {
+            attitude_integral = integral_candidate;
+        }
+        wz += attitude_wz;
     }
 
     float k = MECANUM_HALF_SUM_M;
-    float translation_mps[MECANUM_WHEEL_COUNT] = {
-        mecanum_ctx.target_vx_mps + mecanum_ctx.target_vy_mps,
-        mecanum_ctx.target_vx_mps - mecanum_ctx.target_vy_mps,
-        mecanum_ctx.target_vx_mps + mecanum_ctx.target_vy_mps,
-        mecanum_ctx.target_vx_mps - mecanum_ctx.target_vy_mps
-    };
-    float rotation_mps[MECANUM_WHEEL_COUNT] = {
-        k * wz,
-        -k * wz,
-        -k * wz,
-        k * wz
-    };
+		float vx_mps = mecanum_ctx.target_vx_mps;
+
+		float translation_mps[MECANUM_WHEEL_COUNT] = {
+				vx_mps - mecanum_ctx.target_vy_mps,   /* ID1 LF */
+				vx_mps + mecanum_ctx.target_vy_mps,   /* ID2 LR */
+				vx_mps - mecanum_ctx.target_vy_mps,   /* ID3 RR */
+				vx_mps + mecanum_ctx.target_vy_mps    /* ID4 RF */
+		};
+		float rotation_mps[MECANUM_WHEEL_COUNT] = {
+                -k * wz,   /* ID1 LF */
+                -k * wz,   /* ID2 LR */
+                 k * wz,   /* ID3 RR */
+                 k * wz    /* ID4 RF */
+        };
     float linear_to_rpm = 60.0f / (MECANUM_TWO_PI_F * MECANUM_WHEEL_RADIUS_M) *
                           MECANUM_EMM_SPEED_SCALE * MECANUM_EMM_SPEED_COMPENSATION;
 

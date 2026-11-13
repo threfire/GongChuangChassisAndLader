@@ -3,6 +3,7 @@
 
 #include "main.h"
 
+/* LED 任务和里程计等待状态控制接口。 */
 void ws2812_task(void);
 void ws2812_set_odom_wait(uint8_t enabled);
 // 提示音类型枚举
