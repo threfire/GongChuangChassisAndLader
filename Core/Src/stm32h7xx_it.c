@@ -62,9 +62,13 @@ extern DMA_HandleTypeDef hdma_uart7_rx;
 extern DMA_HandleTypeDef hdma_uart7_tx;
 extern DMA_HandleTypeDef hdma_usart1_rx;
 extern DMA_HandleTypeDef hdma_usart1_tx;
+extern DMA_HandleTypeDef hdma_usart10_rx;
+extern DMA_HandleTypeDef hdma_usart10_tx;
 extern UART_HandleTypeDef huart7;
 extern UART_HandleTypeDef huart1;
+extern UART_HandleTypeDef huart10;
 extern TIM_HandleTypeDef htim23;
+extern PCD_HandleTypeDef hpcd_USB_OTG_HS;
 
 /* USER CODE BEGIN EV */
 
@@ -224,6 +228,16 @@ void DMA1_Stream3_IRQHandler(void)
   /* USER CODE END DMA1_Stream3_IRQn 1 */
 }
 
+void DMA1_Stream5_IRQHandler(void)
+{
+  HAL_DMA_IRQHandler(&hdma_usart10_rx);
+}
+
+void DMA1_Stream6_IRQHandler(void)
+{
+  HAL_DMA_IRQHandler(&hdma_usart10_tx);
+}
+
 /**
   * @brief This function handles FDCAN1 interrupt 0.
   */
@@ -322,6 +336,11 @@ void UART7_IRQHandler(void)
   /* USER CODE END UART7_IRQn 1 */
 }
 
+void USART10_IRQHandler(void)
+{
+  HAL_UART_IRQHandler(&huart10);
+}
+
 /**
   * @brief This function handles TIM23 global interrupt.
   */
@@ -334,6 +353,11 @@ void TIM23_IRQHandler(void)
   /* USER CODE BEGIN TIM23_IRQn 1 */
 
   /* USER CODE END TIM23_IRQn 1 */
+}
+
+void OTG_HS_IRQHandler(void)
+{
+  HAL_PCD_IRQHandler(&hpcd_USB_OTG_HS);
 }
 
 /* USER CODE BEGIN 1 */

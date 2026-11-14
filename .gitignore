@@ -5,3 +5,8 @@ MDK-ARM/*.scvd
 MDK-ARM/JLinkLog.txt
 MDK-ARM/JLinkSettings.ini
 MDK-ARM/codex_build.log
+MDK-ARM/codex_lidar_build.log
+host/build/
+host/.venv/
+host/__pycache__/
+host/*.spec

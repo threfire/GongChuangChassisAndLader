@@ -45,6 +45,8 @@
 #include "ZDT_X42_V2.h"
 #include "mecanum_chassis.h"
 #include "Safewarning.h"
+#include "lidar_task.h"
+#include "usb_device.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -67,6 +69,8 @@
 /* USER CODE BEGIN PV */
 __attribute__((at(0x30000000))) uint8_t uart7_rebuffer[64];
 __attribute__((at(0x30000040))) uint8_t uart1_rebuffer[64];
+__attribute__((at(0x30000080))) uint8_t lidar_uart_rebuffer[64];
+static uint16_t lidar_dma_read_pos;
 
 /* USER CODE END PV */
 
@@ -114,16 +118,19 @@ int main(void)
   MX_SPI6_Init();
   MX_USART1_UART_Init();
   MX_UART7_Init();
+  MX_USART10_UART_Init();
   MX_FDCAN1_Init();
   MX_TIM6_Init();
   MX_FDCAN2_Init();
   MX_TIM12_Init();
   /* USER CODE BEGIN 2 */
+	MX_USB_DEVICE_Init();
 	bsp_can_init();
 	Beep_Init();
 	Beep_Play(BEEP_POWER_ON);
 	HAL_UARTEx_ReceiveToIdle_DMA(&huart7, uart7_rebuffer, sizeof(uart7_rebuffer));
 	HAL_UARTEx_ReceiveToIdle_DMA(&huart1, uart1_rebuffer, sizeof(uart1_rebuffer)*2);
+	HAL_UARTEx_ReceiveToIdle_DMA(&huart10, lidar_uart_rebuffer, sizeof(lidar_uart_rebuffer));
 
 //	__HAL_UART_ENABLE_IT(&huart7,UART_IT_IDLE);
 	HAL_Delay (500);
@@ -173,8 +180,9 @@ void SystemClock_Config(void)
   /** Initializes the RCC Oscillators according to the specified parameters
   * in the RCC_OscInitTypeDef structure.
   */
-  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSE;
+  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSI48|RCC_OSCILLATORTYPE_HSE;
   RCC_OscInitStruct.HSEState = RCC_HSE_ON;
+  RCC_OscInitStruct.HSI48State = RCC_HSI48_ON;
   RCC_OscInitStruct.PLL.PLLState = RCC_PLL_ON;
   RCC_OscInitStruct.PLL.PLLSource = RCC_PLLSOURCE_HSE;
   RCC_OscInitStruct.PLL.PLLM = 2;
@@ -220,6 +228,22 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef * huart, uint16_t Size)
 	if(huart->Instance == USART1){
 		
 	}
+	if(huart->Instance == USART10){
+		if (Size > sizeof(lidar_uart_rebuffer)) return;
+		/* Size 是循环 DMA 写入位置；仅解析上次回调后新增的字节。 */
+		SCB_InvalidateDCache_by_Addr((uint32_t *)lidar_uart_rebuffer, sizeof(lidar_uart_rebuffer));
+		if (Size < lidar_dma_read_pos)
+		{
+			lidar_rx_feed(&lidar_uart_rebuffer[lidar_dma_read_pos],
+			              sizeof(lidar_uart_rebuffer) - lidar_dma_read_pos);
+			lidar_dma_read_pos = 0U;
+		}
+		if (Size > lidar_dma_read_pos)
+		{
+			lidar_rx_feed(&lidar_uart_rebuffer[lidar_dma_read_pos], Size - lidar_dma_read_pos);
+		}
+		lidar_dma_read_pos = Size == sizeof(lidar_uart_rebuffer) ? 0U : Size;
+	}
 }
 
 void HAL_UART_ErrorCallback(UART_HandleTypeDef * huart)
@@ -233,6 +257,11 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef * huart)
 	{
 		HAL_UARTEx_ReceiveToIdle_DMA(&huart1, uart1_rebuffer, sizeof(uart1_rebuffer)); // 
 		memset(uart1_rebuffer, 0, sizeof(uart1_rebuffer));							   // 		
+	}
+	if(huart->Instance == USART10)
+	{
+		lidar_dma_read_pos = 0U;
+		HAL_UARTEx_ReceiveToIdle_DMA(&huart10, lidar_uart_rebuffer, sizeof(lidar_uart_rebuffer));
 	}
 }
 /* USER CODE END 4 */

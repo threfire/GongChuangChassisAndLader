@@ -28,6 +28,8 @@
 #include "bsp_fdcan.h"
 #include "mecanum_chassis.h"
 #include "Safewarning.h"
+#include "lidar_task.h"
+#include "app_monitor.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -51,6 +53,8 @@
 /* USER CODE END Variables */
 osThreadId ROBOT_TASKHandle;
 osThreadId LED_TaskHandle;
+osThreadId LIDAR_TASKHandle;
+osThreadId APP_MONITOR_TASKHandle;
 
 /* Private function prototypes -----------------------------------------------*/
 /* USER CODE BEGIN FunctionPrototypes */
@@ -59,6 +63,7 @@ osThreadId LED_TaskHandle;
 
 void Robot_TASK(void const * argument);
 void LedTask(void const * argument);
+void LidarTask(void const * argument);
 
 void MX_FREERTOS_Init(void); /* (MISRA C 2004 rule 8.1) */
 
@@ -111,6 +116,12 @@ void MX_FREERTOS_Init(void) {
   /* definition and creation of ROBOT_TASK */
   osThreadDef(ROBOT_TASK, Robot_TASK, osPriorityHigh, 0, 1024);
   ROBOT_TASKHandle = osThreadCreate(osThread(ROBOT_TASK), NULL);
+
+  osThreadDef(LIDAR_TASK, LidarTask, osPriorityHigh, 0, 512);
+  LIDAR_TASKHandle = osThreadCreate(osThread(LIDAR_TASK), NULL);
+
+  osThreadDef(APP_MONITOR_TASK, AppMonitorTask, osPriorityLow, 0, 512);
+  APP_MONITOR_TASKHandle = osThreadCreate(osThread(APP_MONITOR_TASK), NULL);
 
   /* USER CODE BEGIN RTOS_THREADS */
   /* add threads, ... */
