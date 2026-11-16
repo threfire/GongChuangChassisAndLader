@@ -1545,6 +1545,21 @@
               <FilePath>..\User\APP\app_monitor.c</FilePath>
             </File>
             <File>
+              <FileName>nav_mppi.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\User\APP\nav_mppi.c</FilePath>
+            </File>
+            <File>
+              <FileName>nav_path.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\User\APP\nav_path.c</FilePath>
+            </File>
+            <File>
+              <FileName>nav_static_obstacle.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\User\APP\nav_static_obstacle.c</FilePath>
+            </File>
+            <File>
               <FileName>Safewarning.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\User\APP\Safewarning.c</FilePath>

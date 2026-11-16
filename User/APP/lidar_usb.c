@@ -8,6 +8,9 @@
 #include "FreeRTOS.h"
 #include "task.h"
 #include "lidar_slam.h"
+#include "nav_mppi.h"
+#include "nav_path.h"
+#include "nav_static_obstacle.h"
 #include "usbd_cdc_if.h"
 #include <string.h>
 
@@ -15,14 +18,23 @@
 #define LIDAR_USB_MAGIC1 0x5AU
 #define LIDAR_USB_MAP_TYPE 0x01U
 #define LIDAR_USB_STATS_TYPE 0x02U
+#define LIDAR_USB_TRAJECTORY_TYPE 0x03U
+#define LIDAR_USB_OBSTACLE_TYPE 0x04U
+#define LIDAR_USB_PATH_TYPE 0x05U
+#define LIDAR_USB_TRAJECTORY_POINT_COUNT 120U
 #define LIDAR_USB_PROTOCOL_VERSION 0x01U
 #define LIDAR_USB_SNAPSHOT_PERIOD_MS 100U
+#define LIDAR_USB_TRAJECTORY_PERIOD_MS 100U
+#define LIDAR_USB_PATH_PERIOD_MS 500U
+#define LIDAR_USB_OBSTACLE_PERIOD_MS 500U
 #define LIDAR_USB_MAP_PAYLOAD_SIZE 1024U
 #define LIDAR_USB_MAP_HEADER_SIZE 24U
 #define LIDAR_USB_PACKET_SIZE (LIDAR_USB_MAP_HEADER_SIZE + LIDAR_USB_MAP_PAYLOAD_SIZE + 1U)
 #define LIDAR_USB_MAP_CHUNK_COUNT ((LIDAR_SLAM_MAP_CELL_COUNT + LIDAR_USB_MAP_PAYLOAD_SIZE - 1U) / LIDAR_USB_MAP_PAYLOAD_SIZE)
 #define LIDAR_USB_STATS_RECORD_SIZE 24U
 #define LIDAR_USB_STATS_MAX_PAYLOAD (10U + APP_MONITOR_MAX_TASKS * LIDAR_USB_STATS_RECORD_SIZE)
+#define LIDAR_USB_COMMAND_TYPE 0x10U
+#define LIDAR_USB_COMMAND_SIZE 17U
 
 volatile uint32_t lidar_usb_sent_packet_count;
 volatile uint32_t lidar_usb_drop_packet_count;
@@ -41,6 +53,21 @@ static uint8_t lidar_usb_stats_payload[LIDAR_USB_STATS_MAX_PAYLOAD];
 static uint16_t lidar_usb_stats_payload_size;
 static volatile uint32_t lidar_usb_stats_sequence;
 static uint32_t lidar_usb_stats_sent_sequence;
+#if NAV_RADAR_MODE != 0U
+static nav_mppi_point_t lidar_usb_trajectory[LIDAR_USB_TRAJECTORY_POINT_COUNT];
+#endif
+#if NAV_RADAR_MODE != 0U
+static uint32_t lidar_usb_trajectory_sequence;
+static uint32_t lidar_usb_last_trajectory_tick;
+static uint32_t lidar_usb_path_sequence;
+static uint32_t lidar_usb_last_path_tick;
+#endif
+#if NAV_RADAR_MODE == 0U
+static uint32_t lidar_usb_obstacle_sequence;
+static uint32_t lidar_usb_last_obstacle_tick;
+#endif
+static uint8_t lidar_usb_command_buffer[LIDAR_USB_COMMAND_SIZE];
+static uint8_t lidar_usb_command_length;
 
 static uint8_t lidar_usb_crc8_update(uint8_t crc, uint8_t data)
 {
@@ -81,6 +108,17 @@ void lidar_usb_init(void)
     lidar_usb_stats_payload_size = 0U;
     lidar_usb_stats_sequence = 0U;
     lidar_usb_stats_sent_sequence = 0U;
+#if NAV_RADAR_MODE != 0U
+    lidar_usb_trajectory_sequence = 0U;
+    lidar_usb_last_trajectory_tick = 0U;
+    lidar_usb_path_sequence = 0U;
+    lidar_usb_last_path_tick = 0U;
+#endif
+#if NAV_RADAR_MODE == 0U
+    lidar_usb_obstacle_sequence = 0U;
+    lidar_usb_last_obstacle_tick = 0U;
+#endif
+    lidar_usb_command_length = 0U;
 }
 
 void lidar_usb_publish_task_stats(const app_monitor_snapshot_t *snapshot)
@@ -117,6 +155,68 @@ void lidar_usb_publish_task_stats(const app_monitor_snapshot_t *snapshot)
     taskEXIT_CRITICAL();
 }
 
+void lidar_usb_receive(const uint8_t *data, uint16_t size)
+{
+    uint16_t i;
+    uint8_t byte;
+    uint8_t crc;
+    uint8_t index;
+    int32_t goal_x_mm;
+    int32_t goal_y_mm;
+
+    if (data == NULL)
+    {
+        return;
+    }
+    for (i = 0U; i < size; i++)
+    {
+        byte = data[i];
+        if (lidar_usb_command_length == 0U)
+        {
+            if (byte == LIDAR_USB_MAGIC0)
+            {
+                lidar_usb_command_buffer[0] = byte;
+                lidar_usb_command_length = 1U;
+            }
+            continue;
+        }
+        if (lidar_usb_command_length == 1U && byte != LIDAR_USB_MAGIC1)
+        {
+            lidar_usb_command_length = (byte == LIDAR_USB_MAGIC0) ? 1U : 0U;
+            if (lidar_usb_command_length != 0U)
+            {
+                lidar_usb_command_buffer[0] = byte;
+            }
+            continue;
+        }
+        lidar_usb_command_buffer[lidar_usb_command_length++] = byte;
+        if (lidar_usb_command_length < LIDAR_USB_COMMAND_SIZE)
+        {
+            continue;
+        }
+        crc = 0U;
+        for (index = 0U; index < LIDAR_USB_COMMAND_SIZE - 1U; index++)
+        {
+            crc = lidar_usb_crc8_update(crc, lidar_usb_command_buffer[index]);
+        }
+        if (lidar_usb_command_buffer[2] == LIDAR_USB_COMMAND_TYPE &&
+            lidar_usb_command_buffer[3] == LIDAR_USB_PROTOCOL_VERSION &&
+            crc == lidar_usb_command_buffer[LIDAR_USB_COMMAND_SIZE - 1U])
+        {
+            goal_x_mm = (int32_t)((uint32_t)lidar_usb_command_buffer[8] |
+                                  ((uint32_t)lidar_usb_command_buffer[9] << 8U) |
+                                  ((uint32_t)lidar_usb_command_buffer[10] << 16U) |
+                                  ((uint32_t)lidar_usb_command_buffer[11] << 24U));
+            goal_y_mm = (int32_t)((uint32_t)lidar_usb_command_buffer[12] |
+                                  ((uint32_t)lidar_usb_command_buffer[13] << 8U) |
+                                  ((uint32_t)lidar_usb_command_buffer[14] << 16U) |
+                                  ((uint32_t)lidar_usb_command_buffer[15] << 24U));
+            nav_mppi_set_goal(goal_x_mm, goal_y_mm);
+        }
+        lidar_usb_command_length = 0U;
+    }
+}
+
 void lidar_usb_step(void)
 {
     uint16_t offset;
@@ -126,6 +226,18 @@ void lidar_usb_step(void)
     uint8_t crc;
     uint16_t i;
     uint32_t stats_sequence;
+#if NAV_RADAR_MODE != 0U
+    uint8_t trajectory_count;
+    uint8_t path_packet;
+    int32_t trajectory_origin_x_mm;
+    int32_t trajectory_origin_y_mm;
+    float trajectory_yaw_rad;
+#endif
+#if NAV_RADAR_MODE == 0U
+    uint8_t obstacle_count;
+    uint8_t obstacle_index;
+    nav_static_obstacle_t obstacles[NAV_STATIC_OBSTACLE_MAX_COUNT];
+#endif
 
     if (CDC_TransmitReady_HS() == 0U)
     {
@@ -170,6 +282,130 @@ void lidar_usb_step(void)
         }
         return;
     }
+
+#if NAV_RADAR_MODE == 0U
+    if (nav_static_obstacle_ready() != 0U &&
+        HAL_GetTick() - lidar_usb_last_obstacle_tick >= LIDAR_USB_OBSTACLE_PERIOD_MS)
+    {
+        obstacle_count = nav_static_obstacle_copy(obstacles,
+                                                   NAV_STATIC_OBSTACLE_MAX_COUNT);
+        lidar_usb_tx_buffer[0] = LIDAR_USB_MAGIC0;
+        lidar_usb_tx_buffer[1] = LIDAR_USB_MAGIC1;
+        lidar_usb_tx_buffer[2] = LIDAR_USB_OBSTACLE_TYPE;
+        lidar_usb_tx_buffer[3] = LIDAR_USB_PROTOCOL_VERSION;
+        lidar_usb_write_u32(&lidar_usb_tx_buffer[4], lidar_usb_obstacle_sequence++);
+        lidar_usb_write_u16(&lidar_usb_tx_buffer[8], 0U);
+        lidar_usb_write_u16(&lidar_usb_tx_buffer[10], 1U);
+        lidar_usb_write_u32(&lidar_usb_tx_buffer[12], 0U);
+        lidar_usb_write_u32(&lidar_usb_tx_buffer[16], 0U);
+        lidar_usb_write_u16(&lidar_usb_tx_buffer[20], 0U);
+        payload_size = (uint16_t)(1U + obstacle_count * 8U);
+        lidar_usb_write_u16(&lidar_usb_tx_buffer[22], payload_size);
+        lidar_usb_tx_buffer[LIDAR_USB_MAP_HEADER_SIZE] = obstacle_count;
+        for (obstacle_index = 0U; obstacle_index < obstacle_count; obstacle_index++)
+        {
+            offset = (uint16_t)(LIDAR_USB_MAP_HEADER_SIZE + 1U + obstacle_index * 8U);
+            lidar_usb_write_u32(&lidar_usb_tx_buffer[offset],
+                                (uint32_t)obstacles[obstacle_index].x_mm);
+            lidar_usb_write_u32(&lidar_usb_tx_buffer[offset + 4U],
+                                (uint32_t)obstacles[obstacle_index].y_mm);
+        }
+        packet_size = (uint16_t)(LIDAR_USB_MAP_HEADER_SIZE + payload_size);
+        crc = 0U;
+        for (i = 0U; i < packet_size; i++)
+        {
+            crc = lidar_usb_crc8_update(crc, lidar_usb_tx_buffer[i]);
+        }
+        lidar_usb_tx_buffer[packet_size] = crc;
+        packet_size++;
+        if (CDC_Transmit_HS(lidar_usb_tx_buffer, packet_size) == USBD_OK)
+        {
+            lidar_usb_last_obstacle_tick = HAL_GetTick();
+            lidar_usb_sent_packet_count++;
+        }
+        else
+        {
+            lidar_usb_drop_packet_count++;
+        }
+        return;
+    }
+#endif
+
+#if NAV_RADAR_MODE != 0U
+    if (lidar_usb_sending == 0U &&
+        (HAL_GetTick() - lidar_usb_last_path_tick >= LIDAR_USB_PATH_PERIOD_MS ||
+         HAL_GetTick() - lidar_usb_last_trajectory_tick >= LIDAR_USB_TRAJECTORY_PERIOD_MS))
+    {
+        path_packet = (uint8_t)(HAL_GetTick() - lidar_usb_last_path_tick >=
+                                 LIDAR_USB_PATH_PERIOD_MS);
+        trajectory_count = path_packet != 0U ?
+            nav_path_copy(lidar_usb_trajectory, LIDAR_USB_TRAJECTORY_POINT_COUNT) :
+            nav_mppi_copy_trajectory(lidar_usb_trajectory,
+                                     LIDAR_USB_TRAJECTORY_POINT_COUNT);
+        if (trajectory_count != 0U || nav_mppi_has_goal() != 0U)
+        {
+            lidar_slam_get_map_info(&trajectory_origin_x_mm,
+                                    &trajectory_origin_y_mm,
+                                    &trajectory_yaw_rad);
+            lidar_usb_tx_buffer[0] = LIDAR_USB_MAGIC0;
+            lidar_usb_tx_buffer[1] = LIDAR_USB_MAGIC1;
+            lidar_usb_tx_buffer[2] = path_packet != 0U ?
+                                     LIDAR_USB_PATH_TYPE : LIDAR_USB_TRAJECTORY_TYPE;
+            lidar_usb_tx_buffer[3] = LIDAR_USB_PROTOCOL_VERSION;
+            lidar_usb_write_u32(&lidar_usb_tx_buffer[4], path_packet != 0U ?
+                                lidar_usb_path_sequence++ : lidar_usb_trajectory_sequence++);
+            lidar_usb_write_u16(&lidar_usb_tx_buffer[8], 0U);
+            lidar_usb_write_u16(&lidar_usb_tx_buffer[10], 1U);
+            lidar_usb_write_u32(&lidar_usb_tx_buffer[12], (uint32_t)trajectory_origin_x_mm);
+            lidar_usb_write_u32(&lidar_usb_tx_buffer[16], (uint32_t)trajectory_origin_y_mm);
+            lidar_usb_write_u16(&lidar_usb_tx_buffer[20], (uint16_t)(trajectory_yaw_rad * 1000.0f));
+            payload_size = (uint16_t)(1U + trajectory_count * 8U);
+            lidar_usb_write_u16(&lidar_usb_tx_buffer[22], payload_size);
+            lidar_usb_tx_buffer[LIDAR_USB_MAP_HEADER_SIZE] = trajectory_count;
+            for (i = 0U; i < trajectory_count; i++)
+            {
+                offset = (uint16_t)(LIDAR_USB_MAP_HEADER_SIZE + 1U + i * 8U);
+                lidar_usb_write_u32(&lidar_usb_tx_buffer[offset],
+                                    (uint32_t)lidar_usb_trajectory[i].x_mm);
+                lidar_usb_write_u32(&lidar_usb_tx_buffer[offset + 4U],
+                                    (uint32_t)lidar_usb_trajectory[i].y_mm);
+            }
+            packet_size = (uint16_t)(LIDAR_USB_MAP_HEADER_SIZE + payload_size);
+            crc = 0U;
+            for (i = 0U; i < packet_size; i++)
+            {
+                crc = lidar_usb_crc8_update(crc, lidar_usb_tx_buffer[i]);
+            }
+            lidar_usb_tx_buffer[packet_size] = crc;
+            packet_size++;
+            if (CDC_Transmit_HS(lidar_usb_tx_buffer, packet_size) == USBD_OK)
+            {
+                if (path_packet != 0U)
+                {
+                    lidar_usb_last_path_tick = HAL_GetTick();
+                }
+                else
+                {
+                    lidar_usb_last_trajectory_tick = HAL_GetTick();
+                }
+                lidar_usb_sent_packet_count++;
+            }
+            else
+            {
+                lidar_usb_drop_packet_count++;
+            }
+            return;
+        }
+        if (path_packet != 0U)
+        {
+            lidar_usb_last_path_tick = HAL_GetTick();
+        }
+        else
+        {
+            lidar_usb_last_trajectory_tick = HAL_GetTick();
+        }
+    }
+#endif
 
     if (lidar_usb_sending == 0U)
     {

@@ -27,6 +27,10 @@ MAP_CHUNK_COUNT = (MAP_BYTES + USB_MAP_PAYLOAD_SIZE - 1) // USB_MAP_PAYLOAD_SIZE
 INITIAL_VIEW_RANGE_M = 3.0
 DRAW_INTERVAL_S = 0.1
 STATS_RECORD_SIZE = 24
+TRAJECTORY_POINT_SIZE = 8
+OBSTACLE_POINT_SIZE = 8
+GOAL_COMMAND_TYPE = 0x10
+GOAL_COMMAND_VERSION = 0x01
 
 
 def crc8(data: bytes) -> int:
@@ -53,7 +57,7 @@ def iter_map_packets(buffer: bytearray) -> Iterator[tuple[dict[str, int], bytes]
             return
 
         payload_size = int.from_bytes(buffer[22:24], "little")
-        if (buffer[2] not in (1, 2) or buffer[3] != 1 or payload_size == 0 or
+        if (buffer[2] not in (1, 2, 3, 4, 5) or buffer[3] != 1 or payload_size == 0 or
                 payload_size > USB_MAP_PAYLOAD_SIZE):
             del buffer[0]
             continue
@@ -104,11 +108,21 @@ class LidarViewer:
         self.display_origin_y_m = -INITIAL_VIEW_RANGE_M
         self.map_dirty = False
         self.task_stats: dict[str, dict[str, int]] = {}
+        self.trajectory_x_m: list[float] = []
+        self.trajectory_y_m: list[float] = []
+        self.trajectory_dirty = False
+        self.path_x_m: list[float] = []
+        self.path_y_m: list[float] = []
+        self.path_dirty = False
+        self.obstacle_x_m: list[float] = []
+        self.obstacle_y_m: list[float] = []
+        self.obstacle_dirty = False
         self.free_heap_bytes = 0
         self.packet_count = 0
         self.rate_packet_count = 0
         self.rate_time = time.monotonic()
         self.draw_time = self.rate_time
+        self.goal_sequence = 0
 
         toolbar = ttk.Frame(root, padding=10)
         toolbar.pack(fill=tk.X)
@@ -121,6 +135,7 @@ class LidarViewer:
         self.connect_button.pack(side=tk.LEFT, padx=(0, 8))
         self.disconnect_button = ttk.Button(toolbar, text="断开", command=self.disconnect, state=tk.DISABLED)
         self.disconnect_button.pack(side=tk.LEFT)
+        ttk.Label(toolbar, text="右键地图设置目标").pack(side=tk.LEFT, padx=(12, 0))
 
         figure = Figure(figsize=(8, 7), dpi=100)
         self.axis = figure.add_subplot(111)
@@ -150,9 +165,25 @@ class LidarViewer:
         self.heading_line, = self.axis.plot(
             [], [], color="red", linewidth=2.0, zorder=6,
         )
+        self.goal_marker, = self.axis.plot(
+            [], [], marker="x", markersize=10, markeredgewidth=2.0,
+            color="lime", linestyle="None", zorder=7,
+        )
+        self.trajectory_line, = self.axis.plot(
+            [], [], color="tab:orange", linewidth=1.5,
+            marker=".", markersize=3.0, zorder=6,
+        )
+        self.path_line, = self.axis.plot(
+            [], [], color="tab:cyan", linewidth=1.8, zorder=5,
+        )
+        self.obstacle_line, = self.axis.plot(
+            [], [], color="tab:red", marker="o", markersize=7.0,
+            linestyle="None", zorder=8,
+        )
         self.canvas = FigureCanvasTkAgg(figure, master=root)
         self.canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True)
         self.canvas.mpl_connect("scroll_event", self.on_scroll)
+        self.canvas.mpl_connect("button_press_event", self.on_button_press)
 
         self.status = tk.StringVar(value="未连接")
         ttk.Label(root, textvariable=self.status, padding=(10, 6)).pack(fill=tk.X)
@@ -194,6 +225,15 @@ class LidarViewer:
         self.map_yaw_rad = 0.0
         self.map_pending_yaw_rad = 0.0
         self.task_stats.clear()
+        self.trajectory_x_m.clear()
+        self.trajectory_y_m.clear()
+        self.trajectory_dirty = True
+        self.path_x_m.clear()
+        self.path_y_m.clear()
+        self.path_dirty = True
+        self.obstacle_x_m.clear()
+        self.obstacle_y_m.clear()
+        self.obstacle_dirty = True
         self.free_heap_bytes = 0
         self.display_origin_x_m = -INITIAL_VIEW_RANGE_M
         self.display_origin_y_m = -INITIAL_VIEW_RANGE_M
@@ -271,6 +311,61 @@ class LidarViewer:
             f"任务监控 | 堆余量:{self.free_heap_bytes}B | {task_text}"
         )
 
+    def apply_trajectory_packet(self, payload: bytes, path: bool = False) -> None:
+        if len(payload) < 1:
+            return
+        count = payload[0]
+        expected_size = 1 + count * TRAJECTORY_POINT_SIZE
+        if count > 120 or len(payload) < expected_size:
+            return
+        x_m = [
+            int.from_bytes(
+                payload[1 + index * TRAJECTORY_POINT_SIZE:
+                        5 + index * TRAJECTORY_POINT_SIZE],
+                "little", signed=True,
+            ) / 1000.0
+            for index in range(count)
+        ]
+        y_m = [
+            int.from_bytes(
+                payload[5 + index * TRAJECTORY_POINT_SIZE:
+                        9 + index * TRAJECTORY_POINT_SIZE],
+                "little", signed=True,
+            ) / 1000.0
+            for index in range(count)
+        ]
+        if path:
+            self.path_x_m, self.path_y_m = x_m, y_m
+            self.path_dirty = True
+        else:
+            self.trajectory_x_m, self.trajectory_y_m = x_m, y_m
+            self.trajectory_dirty = True
+
+    def apply_obstacle_packet(self, payload: bytes) -> None:
+        if len(payload) < 1:
+            return
+        count = payload[0]
+        expected_size = 1 + count * OBSTACLE_POINT_SIZE
+        if count > 16 or len(payload) < expected_size:
+            return
+        self.obstacle_x_m = [
+            int.from_bytes(
+                payload[1 + index * OBSTACLE_POINT_SIZE:
+                        5 + index * OBSTACLE_POINT_SIZE],
+                "little", signed=True,
+            ) / 1000.0
+            for index in range(count)
+        ]
+        self.obstacle_y_m = [
+            int.from_bytes(
+                payload[5 + index * OBSTACLE_POINT_SIZE:
+                        9 + index * OBSTACLE_POINT_SIZE],
+                "little", signed=True,
+            ) / 1000.0
+            for index in range(count)
+        ]
+        self.obstacle_dirty = True
+
     def update_vehicle_marker(self) -> None:
         center_x = self.map_origin_x_m + INITIAL_VIEW_RANGE_M
         center_y = self.map_origin_y_m + INITIAL_VIEW_RANGE_M
@@ -307,30 +402,43 @@ class LidarViewer:
                             self.apply_map_packet(header, payload)
                         elif header["type"] == 2:
                             self.apply_stats_packet(payload)
+                        elif header["type"] == 3:
+                            self.apply_trajectory_packet(payload)
+                        elif header["type"] == 4:
+                            self.apply_obstacle_packet(payload)
+                        elif header["type"] == 5:
+                            self.apply_trajectory_packet(payload, path=True)
                         self.packet_count += 1
                         self.rate_packet_count += 1
 
-                if self.map_dirty and now - self.draw_time >= DRAW_INTERVAL_S:
+                if (self.map_dirty or self.trajectory_dirty or self.path_dirty or self.obstacle_dirty) and now - self.draw_time >= DRAW_INTERVAL_S:
                     shift_x = self.map_origin_x_m - self.display_origin_x_m
                     shift_y = self.map_origin_y_m - self.display_origin_y_m
                     xlim = self.axis.get_xlim()
                     ylim = self.axis.get_ylim()
-                    self.map_image.set_data(self.map_values)
-                    self.map_image.set_extent(
-                        (
-                            self.map_origin_x_m,
-                            self.map_origin_x_m + MAP_SIZE * MAP_RESOLUTION_M,
-                            self.map_origin_y_m,
-                            self.map_origin_y_m + MAP_SIZE * MAP_RESOLUTION_M,
+                    if self.map_dirty:
+                        self.map_image.set_data(self.map_values)
+                        self.map_image.set_extent(
+                            (
+                                self.map_origin_x_m,
+                                self.map_origin_x_m + MAP_SIZE * MAP_RESOLUTION_M,
+                                self.map_origin_y_m,
+                                self.map_origin_y_m + MAP_SIZE * MAP_RESOLUTION_M,
+                            )
                         )
-                    )
-                    self.axis.set_xlim(xlim[0] + shift_x, xlim[1] + shift_x)
-                    self.axis.set_ylim(ylim[0] + shift_y, ylim[1] + shift_y)
-                    self.display_origin_x_m = self.map_origin_x_m
-                    self.display_origin_y_m = self.map_origin_y_m
+                        self.axis.set_xlim(xlim[0] + shift_x, xlim[1] + shift_x)
+                        self.axis.set_ylim(ylim[0] + shift_y, ylim[1] + shift_y)
+                        self.display_origin_x_m = self.map_origin_x_m
+                        self.display_origin_y_m = self.map_origin_y_m
                     self.update_vehicle_marker()
+                    self.trajectory_line.set_data(self.trajectory_x_m, self.trajectory_y_m)
+                    self.path_line.set_data(self.path_x_m, self.path_y_m)
+                    self.obstacle_line.set_data(self.obstacle_x_m, self.obstacle_y_m)
                     self.canvas.draw_idle()
                     self.map_dirty = False
+                    self.trajectory_dirty = False
+                    self.path_dirty = False
+                    self.obstacle_dirty = False
                     self.draw_time = now
 
                 elapsed = now - self.rate_time
@@ -348,6 +456,34 @@ class LidarViewer:
                 self.disconnect()
                 self.status.set(f"串口已断开: {exc}")
         self.root.after(20, self.poll)
+
+    def send_goal(self, goal_x_m: float, goal_y_m: float) -> None:
+        if self.serial_port is None:
+            self.status.set("请先连接串口")
+            return
+        self.goal_sequence = (self.goal_sequence + 1) & 0xFFFFFFFF
+        packet = bytearray(b"\xA5\x5A")
+        packet.extend(bytes((GOAL_COMMAND_TYPE, GOAL_COMMAND_VERSION)))
+        packet.extend(self.goal_sequence.to_bytes(4, "little"))
+        packet.extend(int(round(goal_x_m * 1000.0)).to_bytes(4, "little", signed=True))
+        packet.extend(int(round(goal_y_m * 1000.0)).to_bytes(4, "little", signed=True))
+        packet.append(crc8(packet))
+        try:
+            self.serial_port.write(packet)
+        except (serial.SerialException, OSError) as exc:
+            self.disconnect()
+            self.status.set(f"串口已断开: {exc}")
+            return
+        self.goal_marker.set_data([goal_x_m], [goal_y_m])
+        self.canvas.draw_idle()
+        self.status.set(f"目标已发送 ({goal_x_m:.3f}, {goal_y_m:.3f}) m")
+
+    def on_button_press(self, event) -> None:
+        if event.inaxes is not self.axis or event.button not in (3, "right"):
+            return
+        if event.xdata is None or event.ydata is None:
+            return
+        self.send_goal(float(event.xdata), float(event.ydata))
 
     def on_scroll(self, event) -> None:
         if event.inaxes is None or event.xdata is None or event.ydata is None:

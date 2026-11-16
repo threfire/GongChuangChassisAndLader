@@ -1,4 +1,4 @@
-/** @file lidar_slam.c @brief Odometry-assisted local occupancy mapping. */
+/** @file lidar_slam.c @brief 基于里程计位姿的局部占据栅格建图。 */
 #include "lidar_slam.h"
 #include "mecanum_chassis.h"
 #include <math.h>
@@ -11,7 +11,8 @@
 #define MAX_SCAN_POINTS 600U
 #define MIN_SCAN_POINTS 100U
 #define TWO_PI 6.28318530718f
-#define YAW_STEP_RAD (2.0f * MECANUM_DEG_TO_RAD)
+#define FRONT_HALF_ANGLE_RAD (LIDAR_SLAM_FRONT_HALF_ANGLE_DEG * MECANUM_DEG_TO_RAD)
+#define FRONT_GUARD_HALF_ANGLE_RAD (30.0f * MECANUM_DEG_TO_RAD)
 
 lidar_slam_map_t lidar_slam_map;
 static uint8_t shift_buffer[LIDAR_SLAM_MAP_CELL_COUNT];
@@ -22,7 +23,8 @@ static uint16_t scan_count;
 static uint16_t previous_angle;
 static uint8_t scan_active;
 static float scan_pose_x, scan_pose_y, scan_pose_yaw;
-static float correction_x, correction_y, correction_yaw;
+static uint16_t scan_front_min_distance_mm;
+static volatile uint16_t lidar_slam_front_min_distance_mm;
 
 static int32_t cell(float mm)
 {
@@ -110,73 +112,15 @@ static void sensor_point_to_world(float vehicle_x_mm, float vehicle_y_mm,
     *world_y_mm = vehicle_y_mm + mount_y_mm - s * sensor_x_mm - c * sensor_y_mm;
 }
 
-static int32_t score_pose(float px, float py, float yaw)
-{
-    int32_t score = 0;
-    uint16_t i, index;
-    for (i = 0U; i < scan_count; i += 2U)
-    {
-        float world_x;
-        float world_y;
-        float x;
-        float y;
-        sensor_point_to_world(px, py, yaw, scan_points[i].x_mm,
-                              scan_points[i].y_mm, &world_x, &world_y);
-        x = world_x - (float)lidar_slam_map.origin_x_mm;
-        y = world_y - (float)lidar_slam_map.origin_y_mm;
-        if (x < 30.0f || y < 30.0f ||
-            x >= (float)(LIDAR_SLAM_MAP_SIZE - 1U) * LIDAR_SLAM_MAP_RESOLUTION_MM ||
-            y >= (float)(LIDAR_SLAM_MAP_SIZE - 1U) * LIDAR_SLAM_MAP_RESOLUTION_MM) continue;
-        index = (uint16_t)((int32_t)(y / LIDAR_SLAM_MAP_RESOLUTION_MM) *
-                           (int32_t)LIDAR_SLAM_MAP_SIZE +
-                           (int32_t)(x / LIDAR_SLAM_MAP_RESOLUTION_MM));
-        if (lidar_slam_map.cells[index] >= 80U) score += 4;
-        else if (lidar_slam_map.cells[index - 1U] >= 80U ||
-                 lidar_slam_map.cells[index + 1U] >= 80U ||
-                 lidar_slam_map.cells[index - LIDAR_SLAM_MAP_SIZE] >= 80U ||
-                 lidar_slam_map.cells[index + LIDAR_SLAM_MAP_SIZE] >= 80U) score++;
-    }
-    return score;
-}
-
 static void finish_scan(void)
 {
-    float x = scan_pose_x + correction_x;
-    float y = scan_pose_y + correction_y;
-    float yaw = scan_pose_yaw + correction_yaw;
-    float best_x = x, best_y = y, best_yaw = yaw;
-    int32_t baseline, best, dx, dy, da;
+    float x = scan_pose_x;
+    float y = scan_pose_y;
+    float yaw = scan_pose_yaw;
     uint16_t i;
     int32_t start_x, start_y;
     if (scan_count < MIN_SCAN_POINTS) return;
-    update_origin(x, y);
-    baseline = score_pose(x, y, yaw);
-    best = baseline;
-    if (lidar_slam_map.update_count != 0U)
-    {
-        for (da = -1; da <= 1; da++)
-            for (dy = -2; dy <= 2; dy++)
-                for (dx = -2; dx <= 2; dx++)
-                {
-                    float tx = x + (float)(dx * (int32_t)LIDAR_SLAM_MAP_RESOLUTION_MM);
-                    float ty = y + (float)(dy * (int32_t)LIDAR_SLAM_MAP_RESOLUTION_MM);
-                    float ta = yaw + (float)da * YAW_STEP_RAD;
-                    int32_t value = score_pose(tx, ty, ta) -
-                                    abs(dx) - abs(dy) - abs(da) * 2;
-                    if (value > best)
-                    {
-                        best = value;
-                        best_x = tx; best_y = ty; best_yaw = ta;
-                    }
-                }
-        if (best >= 40 && best >= baseline + 8)
-        {
-            correction_x += best_x - x;
-            correction_y += best_y - y;
-            correction_yaw += best_yaw - yaw;
-            x = best_x; y = best_y; yaw = best_yaw;
-        }
-    }
+    lidar_slam_front_min_distance_mm = scan_front_min_distance_mm;
     update_origin(x, y);
     for (i = 0U; i < LIDAR_SLAM_MAP_CELL_COUNT; i++)
     {
@@ -227,7 +171,8 @@ void lidar_slam_init(void)
     lidar_slam_map.origin_x_mm = -(int32_t)LIDAR_SLAM_MAP_RADIUS_MM;
     lidar_slam_map.origin_y_mm = -(int32_t)LIDAR_SLAM_MAP_RADIUS_MM;
     scan_count = 0U; scan_active = 0U;
-    correction_x = 0.0f; correction_y = 0.0f; correction_yaw = 0.0f;
+    scan_front_min_distance_mm = (uint16_t)LIDAR_SLAM_MAP_RADIUS_MM;
+    lidar_slam_front_min_distance_mm = (uint16_t)LIDAR_SLAM_MAP_RADIUS_MM;
 }
 
 void lidar_slam_update_frame(const lidar_frame_t *frame)
@@ -265,6 +210,7 @@ void lidar_slam_update_frame(const lidar_frame_t *frame)
     {
         scan_pose_x = ox; scan_pose_y = oy; scan_pose_yaw = oyaw;
         scan_count = 0U; scan_active = 1U;
+        scan_front_min_distance_mm = (uint16_t)LIDAR_SLAM_MAP_RADIUS_MM;
     }
     else
     {
@@ -279,9 +225,29 @@ void lidar_slam_update_frame(const lidar_frame_t *frame)
     for (i = 0U; i < LIDAR_POINT_PER_PACK && scan_count < MAX_SCAN_POINTS; i++)
     {
         float distance = (float)frame->point[i].distance_mm;
+        float radar_angle;
         float angle;
         if (distance < 30.0f || distance > (float)LIDAR_SLAM_MAP_RADIUS_MM) continue;
-        angle = start + step * (float)i +
+        radar_angle = start + step * (float)i;
+        while (radar_angle >= TWO_PI)
+        {
+            radar_angle -= TWO_PI;
+        }
+        /* 雷达后方被车体遮挡，保留前方 ±120°，丢弃后方 ±60°。 */
+        if (radar_angle > FRONT_HALF_ANGLE_RAD &&
+            radar_angle < TWO_PI - FRONT_HALF_ANGLE_RAD)
+        {
+            continue;
+        }
+        if (radar_angle <= FRONT_GUARD_HALF_ANGLE_RAD ||
+            radar_angle >= TWO_PI - FRONT_GUARD_HALF_ANGLE_RAD)
+        {
+            if (distance < (float)scan_front_min_distance_mm)
+            {
+                scan_front_min_distance_mm = (uint16_t)distance;
+            }
+        }
+        angle = radar_angle +
                 LIDAR_SLAM_MOUNT_YAW_DEG * MECANUM_DEG_TO_RAD;
         scan_points[scan_count].x_mm = (int16_t)(distance * cosf(angle));
         scan_points[scan_count].y_mm = (int16_t)(-distance * sinf(angle));
@@ -317,4 +283,23 @@ void lidar_slam_get_map_info(int32_t *origin_x_mm, int32_t *origin_y_mm,
     if (origin_x_mm != NULL) *origin_x_mm = lidar_slam_map.origin_x_mm;
     if (origin_y_mm != NULL) *origin_y_mm = lidar_slam_map.origin_y_mm;
     if (pose_yaw_rad != NULL) *pose_yaw_rad = lidar_slam_map.pose_yaw_rad;
+}
+
+void lidar_slam_get_navigation_pose(float *x_mm, float *y_mm, float *yaw_rad)
+{
+    uint32_t primask = __get_PRIMASK();
+
+    __disable_irq();
+    if (x_mm != NULL) *x_mm = mecanum_ctx.odometer_x_mm;
+    if (y_mm != NULL) *y_mm = mecanum_ctx.odometer_y_mm;
+    if (yaw_rad != NULL)
+    {
+        *yaw_rad = mecanum_ctx.odometer_yaw_deg * MECANUM_DEG_TO_RAD;
+    }
+    __set_PRIMASK(primask);
+}
+
+uint16_t lidar_slam_get_front_min_distance_mm(void)
+{
+    return lidar_slam_front_min_distance_mm;
 }

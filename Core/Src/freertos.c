@@ -30,6 +30,8 @@
 #include "Safewarning.h"
 #include "lidar_task.h"
 #include "app_monitor.h"
+#include "nav_mppi.h"
+#include "nav_static_obstacle.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -55,6 +57,7 @@ osThreadId ROBOT_TASKHandle;
 osThreadId LED_TaskHandle;
 osThreadId LIDAR_TASKHandle;
 osThreadId APP_MONITOR_TASKHandle;
+osThreadId NAV_MPP_TASKHandle;
 
 /* Private function prototypes -----------------------------------------------*/
 /* USER CODE BEGIN FunctionPrototypes */
@@ -64,6 +67,7 @@ osThreadId APP_MONITOR_TASKHandle;
 void Robot_TASK(void const * argument);
 void LedTask(void const * argument);
 void LidarTask(void const * argument);
+void NavMppiTask(void const * argument);
 
 void MX_FREERTOS_Init(void); /* (MISRA C 2004 rule 8.1) */
 
@@ -123,6 +127,9 @@ void MX_FREERTOS_Init(void) {
   osThreadDef(APP_MONITOR_TASK, AppMonitorTask, osPriorityLow, 0, 512);
   APP_MONITOR_TASKHandle = osThreadCreate(osThread(APP_MONITOR_TASK), NULL);
 
+  osThreadDef(NAV_MPP_TASK, NavMppiTask, osPriorityHigh, 0, 256);
+  NAV_MPP_TASKHandle = osThreadCreate(osThread(NAV_MPP_TASK), NULL);
+
   /* USER CODE BEGIN RTOS_THREADS */
   /* add threads, ... */
   /* USER CODE END RTOS_THREADS */
@@ -160,6 +167,27 @@ void Robot_TASK(void const * argument)
   {
     /* 路径控制输出车体速度目标，底盘更新函数再完成姿态环、逆解和电机下发。 */
     mecanum_path_update();
+    if (NAV_RADAR_MODE != 0U && nav_mppi_has_goal() != 0U)
+    {
+      float nav_vx_mps;
+      float nav_vy_mps;
+      float nav_wz_rad_s;
+      mecanum_set_attitude_loop_enabled(1U);
+      mecanum_set_output_enabled(1U);
+      if (nav_mppi_get_command(&nav_vx_mps, &nav_vy_mps, &nav_wz_rad_s) != 0U)
+      {
+        mecanum_set_target(nav_vx_mps, nav_vy_mps, nav_wz_rad_s);
+      }
+      else
+      {
+        mecanum_set_target(0.0f, 0.0f, 0.0f);
+      }
+    }
+    if (NAV_RADAR_MODE == 0U)
+    {
+      mecanum_set_output_enabled(0U);
+      mecanum_set_target(0.0f, 0.0f, 0.0f);
+    }
     mecanum_update(ROBOT_TASK_PERIOD_S);
     // 采用绝对周期延时，降低任务调度抖动。
     vTaskDelayUntil(&xLastWakeTime, xPeriod);

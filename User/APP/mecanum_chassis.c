@@ -278,13 +278,13 @@ static void mecanum_path_step_wait(uint32_t now)
 
     ws2812_set_odom_wait(0U);
     mecanum_set_attitude_loop_enabled(1U);
-    mecanum_set_output_enabled(1U);
+    mecanum_set_output_enabled(0U);
     /* 首段先保持清零后首帧姿态，避免首个速度阶跃触发姿态突变。 */
     mecanum_path_ctx.cruise_yaw_rad =
         mecanum_ctx.odometer_yaw_deg * MECANUM_DEG_TO_RAD;
     mecanum_set_yaw_target_rad(mecanum_path_ctx.cruise_yaw_rad);
     mecanum_position_reset();
-    mecanum_path_ctx.step = MECANUM_PATH_TO_TARGET;
+    mecanum_path_ctx.step = MECANUM_PATH_FINISHED;
 }
 
 /** @brief 执行当前路径点的位置、姿态和到点状态判断。 */

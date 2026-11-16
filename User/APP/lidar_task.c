@@ -9,6 +9,8 @@
 #include "cmsis_os.h"
 #include "lidar_slam.h"
 #include "lidar_usb.h"
+#include "nav_mppi.h"
+#include "nav_static_obstacle.h"
 #include <string.h>
 
 #define LIDAR_HEADER 0x54U
@@ -172,7 +174,11 @@ void LidarTask(void const *argument)
         {
             __DMB();
             memcpy(&frame, &lidar_slam_queue[tail % 64U], sizeof(frame));
+#if NAV_RADAR_MODE == 0U
+            nav_static_obstacle_update_frame(&frame);
+#else
             lidar_slam_update_frame(&frame);
+#endif
             tail = (uint16_t)(tail + 1U);
             lidar_slam_queue_tail = tail;
         }
