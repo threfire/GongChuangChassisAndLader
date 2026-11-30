@@ -10,6 +10,13 @@
 
 #define NAV_STATIC_OBSTACLE_MAX_COUNT 16U
 
+/* 0：左前，1：右前，2：左后，3：右后。 */
+#define NAV_STATIC_OBSTACLE_DIRECTION 0U
+
+#if NAV_STATIC_OBSTACLE_DIRECTION > 3U
+#error "NAV_STATIC_OBSTACLE_DIRECTION must be 0, 1, 2 or 3"
+#endif
+
 typedef struct
 {
     int32_t x_mm;

@@ -11,9 +11,10 @@
 #include <math.h>
 #include <string.h>
 
-#define NAV_STATIC_RANGE_MM 2000U
+#define NAV_STATIC_AREA_SIZE_MM 2200U
+#define NAV_STATIC_MAX_DISTANCE_MM 2200U
 #define NAV_STATIC_RESOLUTION_MM 50U
-#define NAV_STATIC_GRID_WIDTH (NAV_STATIC_RANGE_MM / NAV_STATIC_RESOLUTION_MM)
+#define NAV_STATIC_GRID_WIDTH (NAV_STATIC_AREA_SIZE_MM / NAV_STATIC_RESOLUTION_MM)
 #define NAV_STATIC_GRID_CELL_COUNT (NAV_STATIC_GRID_WIDTH * NAV_STATIC_GRID_WIDTH)
 #define NAV_STATIC_ACCUMULATE_MS 3000U
 #define NAV_STATIC_MIN_POINTS 4U
@@ -50,9 +51,21 @@ static float static_wrap(float angle_rad)
 
 static uint8_t static_grid_index(int32_t x_mm, int32_t y_mm, uint16_t *index)
 {
-    int32_t grid_x = (x_mm + (int32_t)NAV_STATIC_RANGE_MM) /
-                     (int32_t)NAV_STATIC_RESOLUTION_MM;
-    int32_t grid_y = y_mm / (int32_t)NAV_STATIC_RESOLUTION_MM;
+    int32_t grid_x;
+    int32_t grid_y;
+
+#if NAV_STATIC_OBSTACLE_DIRECTION == 0U || NAV_STATIC_OBSTACLE_DIRECTION == 1U
+    grid_x = (x_mm + (int32_t)NAV_STATIC_AREA_SIZE_MM) /
+             (int32_t)NAV_STATIC_RESOLUTION_MM;
+#else
+    grid_x = x_mm / (int32_t)NAV_STATIC_RESOLUTION_MM;
+#endif
+#if NAV_STATIC_OBSTACLE_DIRECTION == 0U || NAV_STATIC_OBSTACLE_DIRECTION == 2U
+    grid_y = y_mm / (int32_t)NAV_STATIC_RESOLUTION_MM;
+#else
+    grid_y = (y_mm + (int32_t)NAV_STATIC_AREA_SIZE_MM) /
+             (int32_t)NAV_STATIC_RESOLUTION_MM;
+#endif
 
     if (index == NULL || grid_x < 0 || grid_x >= (int32_t)NAV_STATIC_GRID_WIDTH ||
         grid_y < 0 || grid_y >= (int32_t)NAV_STATIC_GRID_WIDTH)
@@ -203,7 +216,7 @@ void nav_static_obstacle_update_frame(const lidar_frame_t *frame)
     for (i = 0U; i < LIDAR_POINT_PER_PACK; i++)
     {
         if (frame->point[i].distance_mm < 30U ||
-            frame->point[i].distance_mm > NAV_STATIC_RANGE_MM)
+            frame->point[i].distance_mm > NAV_STATIC_MAX_DISTANCE_MM)
         {
             continue;
         }
@@ -212,10 +225,27 @@ void nav_static_obstacle_update_frame(const lidar_frame_t *frame)
         point_y_mm = -(float)frame->point[i].distance_mm * sinf(radar_angle);
         local_x_mm = LIDAR_SLAM_MOUNT_X_MM - point_x_mm;
         local_y_mm = LIDAR_SLAM_MOUNT_Y_MM - point_y_mm;
+#if NAV_STATIC_OBSTACLE_DIRECTION == 0U
         if (local_x_mm >= 0.0f || local_y_mm <= 0.0f)
         {
             continue;
         }
+#elif NAV_STATIC_OBSTACLE_DIRECTION == 1U
+        if (local_x_mm >= 0.0f || local_y_mm >= 0.0f)
+        {
+            continue;
+        }
+#elif NAV_STATIC_OBSTACLE_DIRECTION == 2U
+        if (local_x_mm <= 0.0f || local_y_mm <= 0.0f)
+        {
+            continue;
+        }
+#else
+        if (local_x_mm <= 0.0f || local_y_mm >= 0.0f)
+        {
+            continue;
+        }
+#endif
         world_x_mm = c * local_x_mm - s * local_y_mm +
                      (mecanum_ctx.odometer_x_mm - static_origin_x_mm);
         world_y_mm = s * local_x_mm + c * local_y_mm +
