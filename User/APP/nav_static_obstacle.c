@@ -25,10 +25,11 @@
 static uint16_t static_cell_count[NAV_STATIC_GRID_CELL_COUNT];
 static int32_t static_cell_sum_x[NAV_STATIC_GRID_CELL_COUNT];
 static int32_t static_cell_sum_y[NAV_STATIC_GRID_CELL_COUNT];
+static uint16_t static_cloud_point_count;
 static uint8_t static_visited[NAV_STATIC_GRID_CELL_COUNT];
 static uint16_t static_queue[NAV_STATIC_GRID_CELL_COUNT];
-static nav_static_obstacle_t static_obstacles[NAV_STATIC_OBSTACLE_MAX_COUNT];
-static uint8_t static_obstacle_count;
+nav_static_obstacle_t nav_static_obstacles[NAV_STATIC_OBSTACLE_MAX_COUNT];
+uint8_t nav_static_obstacle_count;
 static uint8_t static_ready;
 static uint8_t static_origin_valid;
 static uint32_t static_start_tick;
@@ -94,9 +95,14 @@ static void static_finalize(void)
     uint8_t dy;
 
     memset(static_visited, 0, sizeof(static_visited));
-    static_obstacle_count = 0U;
+    nav_static_obstacle_count = 0U;
+    static_cloud_point_count = 0U;
     for (start = 0U; start < NAV_STATIC_GRID_CELL_COUNT; start++)
     {
+        if (static_cell_count[start] != 0U)
+        {
+            static_cloud_point_count++;
+        }
         if (static_visited[start] != 0U ||
             static_cell_count[start] < NAV_STATIC_MIN_CELL_POINTS)
         {
@@ -145,13 +151,13 @@ static void static_finalize(void)
             }
         }
         if (points >= NAV_STATIC_MIN_POINTS &&
-            static_obstacle_count < NAV_STATIC_OBSTACLE_MAX_COUNT)
+            nav_static_obstacle_count < NAV_STATIC_OBSTACLE_MAX_COUNT)
         {
-            static_obstacles[static_obstacle_count].x_mm = (int32_t)(sum_x / (int64_t)points);
-            static_obstacles[static_obstacle_count].y_mm = (int32_t)(sum_y / (int64_t)points);
-            static_obstacles[static_obstacle_count].point_count =
+            nav_static_obstacles[nav_static_obstacle_count].x_mm = (int32_t)(sum_x / (int64_t)points);
+            nav_static_obstacles[nav_static_obstacle_count].y_mm = (int32_t)(sum_y / (int64_t)points);
+            nav_static_obstacles[nav_static_obstacle_count].point_count =
                 (points > 65535U) ? 65535U : (uint16_t)points;
-            static_obstacle_count++;
+            nav_static_obstacle_count++;
         }
     }
     taskENTER_CRITICAL();
@@ -164,8 +170,9 @@ void nav_static_obstacle_init(void)
     memset(static_cell_count, 0, sizeof(static_cell_count));
     memset(static_cell_sum_x, 0, sizeof(static_cell_sum_x));
     memset(static_cell_sum_y, 0, sizeof(static_cell_sum_y));
-    memset(static_obstacles, 0, sizeof(static_obstacles));
-    static_obstacle_count = 0U;
+    memset(nav_static_obstacles, 0, sizeof(nav_static_obstacles));
+    nav_static_obstacle_count = 0U;
+    static_cloud_point_count = 0U;
     static_ready = 0U;
     static_origin_valid = 0U;
     static_start_tick = HAL_GetTick();
@@ -277,12 +284,45 @@ uint8_t nav_static_obstacle_copy(nav_static_obstacle_t *obstacles, uint8_t max_c
         return 0U;
     }
     taskENTER_CRITICAL();
-    count = static_obstacle_count;
+    count = nav_static_obstacle_count;
     if (count > max_count)
     {
         count = max_count;
     }
-    memcpy(obstacles, static_obstacles, (uint32_t)count * sizeof(nav_static_obstacle_t));
+    memcpy(obstacles, nav_static_obstacles, (uint32_t)count * sizeof(nav_static_obstacle_t));
     taskEXIT_CRITICAL();
     return count;
+}
+
+uint16_t nav_static_obstacle_cloud_count(void)
+{
+    return static_cloud_point_count;
+}
+
+uint16_t nav_static_obstacle_copy_cloud(nav_static_point_t *points,
+                                        uint16_t offset, uint16_t max_count)
+{
+    uint16_t i;
+    uint16_t point_index = 0U;
+    uint16_t copied = 0U;
+
+    if (points == NULL || max_count == 0U || static_ready == 0U)
+    {
+        return 0U;
+    }
+    for (i = 0U; i < NAV_STATIC_GRID_CELL_COUNT && copied < max_count; i++)
+    {
+        if (static_cell_count[i] == 0U)
+        {
+            continue;
+        }
+        if (point_index++ < offset)
+        {
+            continue;
+        }
+        points[copied].x_mm = static_cell_sum_x[i] / (int32_t)static_cell_count[i];
+        points[copied].y_mm = static_cell_sum_y[i] / (int32_t)static_cell_count[i];
+        copied++;
+    }
+    return copied;
 }

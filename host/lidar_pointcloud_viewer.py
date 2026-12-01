@@ -29,6 +29,10 @@ DRAW_INTERVAL_S = 0.1
 STATS_RECORD_SIZE = 24
 TRAJECTORY_POINT_SIZE = 8
 OBSTACLE_POINT_SIZE = 8
+STATIC_CLOUD_POINT_SIZE = 8
+STATIC_CLOUD_HEADER_SIZE = 2
+STATIC_CLOUD_POINTS_PER_PACKET = (USB_MAP_PAYLOAD_SIZE - STATIC_CLOUD_HEADER_SIZE) // STATIC_CLOUD_POINT_SIZE
+STATIC_DIRECTIONS = ("左前", "右前", "左后", "右后")
 GOAL_COMMAND_TYPE = 0x10
 GOAL_COMMAND_VERSION = 0x01
 
@@ -57,7 +61,7 @@ def iter_map_packets(buffer: bytearray) -> Iterator[tuple[dict[str, int], bytes]
             return
 
         payload_size = int.from_bytes(buffer[22:24], "little")
-        if (buffer[2] not in (1, 2, 3, 4, 5) or buffer[3] != 1 or payload_size == 0 or
+        if (buffer[2] not in (1, 2, 3, 4, 5, 6) or buffer[3] != 1 or payload_size == 0 or
                 payload_size > USB_MAP_PAYLOAD_SIZE):
             del buffer[0]
             continue
@@ -117,6 +121,15 @@ class LidarViewer:
         self.obstacle_x_m: list[float] = []
         self.obstacle_y_m: list[float] = []
         self.obstacle_dirty = False
+        self.static_cloud_x_m: list[float] = []
+        self.static_cloud_y_m: list[float] = []
+        self.static_cloud_sequence = -1
+        self.static_cloud_chunk_count = 0
+        self.static_cloud_chunks: dict[int, tuple[int, list[float], list[float]]] = {}
+        self.static_cloud_direction = 0
+        self.static_cloud_dirty = False
+        self.static_scan_mode = False
+        self.static_view_direction: int | None = None
         self.free_heap_bytes = 0
         self.packet_count = 0
         self.rate_packet_count = 0
@@ -178,7 +191,11 @@ class LidarViewer:
         )
         self.obstacle_line, = self.axis.plot(
             [], [], color="tab:red", marker="o", markersize=7.0,
-            linestyle="None", zorder=8,
+            linestyle="None", zorder=8, label="滤噪聚类障碍中心",
+        )
+        self.static_cloud_line, = self.axis.plot(
+            [], [], color="0.35", marker=".", markersize=2.5,
+            linestyle="None", zorder=4, label="50 mm 栅格累计点云",
         )
         self.canvas = FigureCanvasTkAgg(figure, master=root)
         self.canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True)
@@ -234,6 +251,22 @@ class LidarViewer:
         self.obstacle_x_m.clear()
         self.obstacle_y_m.clear()
         self.obstacle_dirty = True
+        self.static_cloud_x_m.clear()
+        self.static_cloud_y_m.clear()
+        self.static_cloud_sequence = -1
+        self.static_cloud_chunk_count = 0
+        self.static_cloud_chunks.clear()
+        self.static_cloud_direction = 0
+        self.static_cloud_dirty = True
+        self.static_scan_mode = False
+        self.static_view_direction = None
+        self.static_cloud_line.set_data([], [])
+        self.map_image.set_visible(True)
+        self.axis.set_title("LD-D500 Occupancy Grid")
+        if self.axis.get_legend() is not None:
+            self.axis.get_legend().remove()
+        self.axis.set_xlim(-INITIAL_VIEW_RANGE_M, INITIAL_VIEW_RANGE_M)
+        self.axis.set_ylim(-INITIAL_VIEW_RANGE_M, INITIAL_VIEW_RANGE_M)
         self.free_heap_bytes = 0
         self.display_origin_x_m = -INITIAL_VIEW_RANGE_M
         self.display_origin_y_m = -INITIAL_VIEW_RANGE_M
@@ -366,6 +399,46 @@ class LidarViewer:
         ]
         self.obstacle_dirty = True
 
+    def apply_static_cloud_packet(self, header: dict[str, int], payload: bytes) -> None:
+        if len(payload) < STATIC_CLOUD_HEADER_SIZE:
+            return
+        direction = payload[0]
+        count = payload[1]
+        chunk_index = header["chunk_index"]
+        chunk_count = header["chunk_count"]
+        if (direction >= len(STATIC_DIRECTIONS) or chunk_count < 1 or chunk_count > 16 or
+                chunk_index >= chunk_count or count > STATIC_CLOUD_POINTS_PER_PACKET or
+                len(payload) != STATIC_CLOUD_HEADER_SIZE + count * STATIC_CLOUD_POINT_SIZE):
+            return
+
+        sequence = header["sequence"]
+        if sequence != self.static_cloud_sequence:
+            self.static_cloud_sequence = sequence
+            self.static_cloud_chunk_count = chunk_count
+            self.static_cloud_chunks.clear()
+        if chunk_count != self.static_cloud_chunk_count:
+            return
+
+        x_m = []
+        y_m = []
+        for index in range(count):
+            offset = STATIC_CLOUD_HEADER_SIZE + index * STATIC_CLOUD_POINT_SIZE
+            x_m.append(int.from_bytes(payload[offset:offset + 4], "little", signed=True) / 1000.0)
+            y_m.append(int.from_bytes(payload[offset + 4:offset + 8], "little", signed=True) / 1000.0)
+        self.static_cloud_chunks[chunk_index] = (direction, x_m, y_m)
+        if len(self.static_cloud_chunks) != self.static_cloud_chunk_count:
+            return
+
+        chunks = [self.static_cloud_chunks[index] for index in range(self.static_cloud_chunk_count)]
+        if any(chunk[0] != direction for chunk in chunks):
+            self.static_cloud_chunks.clear()
+            return
+        self.static_cloud_direction = direction
+        self.static_cloud_x_m = [point for _, xs, _ in chunks for point in xs]
+        self.static_cloud_y_m = [point for _, _, ys in chunks for point in ys]
+        self.static_cloud_dirty = True
+        self.static_scan_mode = True
+
     def update_vehicle_marker(self) -> None:
         center_x = self.map_origin_x_m + INITIAL_VIEW_RANGE_M
         center_y = self.map_origin_y_m + INITIAL_VIEW_RANGE_M
@@ -408,10 +481,12 @@ class LidarViewer:
                             self.apply_obstacle_packet(payload)
                         elif header["type"] == 5:
                             self.apply_trajectory_packet(payload, path=True)
+                        elif header["type"] == 6:
+                            self.apply_static_cloud_packet(header, payload)
                         self.packet_count += 1
                         self.rate_packet_count += 1
 
-                if (self.map_dirty or self.trajectory_dirty or self.path_dirty or self.obstacle_dirty) and now - self.draw_time >= DRAW_INTERVAL_S:
+                if (self.map_dirty or self.trajectory_dirty or self.path_dirty or self.obstacle_dirty or self.static_cloud_dirty) and now - self.draw_time >= DRAW_INTERVAL_S:
                     shift_x = self.map_origin_x_m - self.display_origin_x_m
                     shift_y = self.map_origin_y_m - self.display_origin_y_m
                     xlim = self.axis.get_xlim()
@@ -434,22 +509,54 @@ class LidarViewer:
                     self.trajectory_line.set_data(self.trajectory_x_m, self.trajectory_y_m)
                     self.path_line.set_data(self.path_x_m, self.path_y_m)
                     self.obstacle_line.set_data(self.obstacle_x_m, self.obstacle_y_m)
+                    if self.static_scan_mode:
+                        direction = self.static_cloud_direction
+                        self.static_cloud_line.set_data(self.static_cloud_x_m, self.static_cloud_y_m)
+                        if direction != self.static_view_direction:
+                            self.axis.set_title(f"静态扫描点云与障碍拟合（{STATIC_DIRECTIONS[direction]}）")
+                            self.map_image.set_visible(False)
+                            self.goal_marker.set_visible(False)
+                            self.trajectory_line.set_visible(False)
+                            self.path_line.set_visible(False)
+                            limits = ((-2.2, 0.0), (0.0, 2.2), (-2.2, 0.0), (0.0, 2.2))
+                            xlim = (limits[0], limits[0], limits[1], limits[1])[direction]
+                            ylim = (limits[1], limits[0], limits[1], limits[0])[direction]
+                            self.axis.set_xlim(*xlim)
+                            self.axis.set_ylim(*ylim)
+                            self.axis.legend(handles=[self.static_cloud_line, self.obstacle_line],
+                                             loc="upper right")
+                            self.static_view_direction = direction
+                    else:
+                        self.static_cloud_line.set_data([], [])
+                        self.map_image.set_visible(True)
+                        self.goal_marker.set_visible(True)
+                        self.trajectory_line.set_visible(True)
+                        self.path_line.set_visible(True)
+                        self.static_view_direction = None
                     self.canvas.draw_idle()
                     self.map_dirty = False
                     self.trajectory_dirty = False
                     self.path_dirty = False
                     self.obstacle_dirty = False
+                    self.static_cloud_dirty = False
                     self.draw_time = now
 
                 elapsed = now - self.rate_time
                 if elapsed >= 1.0:
-                    self.status.set(
-                        f"已连接 {self.serial_port.port} | 地图包: {self.packet_count} | "
-                        f"包/秒: {self.rate_packet_count / elapsed:.0f} | "
-                        f"地图序号: {self.map_sequence} | "
-                        f"分片: {len(self.map_chunks)}/{self.map_chunk_count} | "
-                        f"占用格: {int(np.count_nonzero(self.map_values >= 80))}"
-                    )
+                    if self.static_scan_mode:
+                        self.status.set(
+                            f"已连接 {self.serial_port.port} | 静态区域:{STATIC_DIRECTIONS[self.static_cloud_direction]} | "
+                            f"累计点云:{len(self.static_cloud_x_m)} | 拟合障碍:{len(self.obstacle_x_m)} | "
+                            f"包/秒: {self.rate_packet_count / elapsed:.0f}"
+                        )
+                    else:
+                        self.status.set(
+                            f"已连接 {self.serial_port.port} | 地图包: {self.packet_count} | "
+                            f"包/秒: {self.rate_packet_count / elapsed:.0f} | "
+                            f"地图序号: {self.map_sequence} | "
+                            f"分片: {len(self.map_chunks)}/{self.map_chunk_count} | "
+                            f"占用格: {int(np.count_nonzero(self.map_values >= 80))}"
+                        )
                     self.rate_packet_count = 0
                     self.rate_time = now
             except (serial.SerialException, OSError) as exc:
@@ -479,7 +586,7 @@ class LidarViewer:
         self.status.set(f"目标已发送 ({goal_x_m:.3f}, {goal_y_m:.3f}) m")
 
     def on_button_press(self, event) -> None:
-        if event.inaxes is not self.axis or event.button not in (3, "right"):
+        if self.static_scan_mode or event.inaxes is not self.axis or event.button not in (3, "right"):
             return
         if event.xdata is None or event.ydata is None:
             return
